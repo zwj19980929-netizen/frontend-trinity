@@ -1,0 +1,5341 @@
+index.html:
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" href="/favicon.ico" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AI Nexus Workspace</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
+vite.config.js:
+import { fileURLToPath, URL } from 'node:url'
+import { defineConfig } from 'vite'
+import vue from '@vitejs/plugin-vue'
+
+// https://vitejs.dev/config/
+export default defineConfig({
+  plugins: [vue()],
+  resolve: {
+    alias: {
+      '@': fileURLToPath(new URL('./src', import.meta.url))
+    }
+  },
+  server: {
+    port: 5173,
+    host: true
+  }
+})
+src\App.vue:
+<template>
+  <div v-if="isBlankLayout" class="blank-layout">
+    <GlobalDialog />
+    <router-view />
+  </div>
+
+  <div v-else class="app-shell">
+    <div class="bg-layer">
+      <div class="orb orb-1"></div>
+      <div class="orb orb-2"></div>
+    </div>
+
+    <GlobalDialog />
+
+    <aside class="sidebar">
+      <div class="logo-area">
+        <div class="logo-box">AI</div>
+        <span class="logo-text">Nexus</span>
+      </div>
+
+      <nav class="nav-list">
+        <router-link to="/" class="nav-item" active-class="active">
+          <span class="icon">▣</span> 仪表盘 (Dashboard)
+        </router-link>
+
+        <router-link to="/styles" class="nav-item" active-class="active">
+          <span class="icon">📜</span> 样章库 (Styles)
+        </router-link>
+
+        <router-link to="/settings" class="nav-item" active-class="active">
+          <span class="icon">⚙</span> 系统设置 (Settings)
+        </router-link>
+      </nav>
+    </aside>
+
+    <main class="main-body">
+      <header class="top-bar">
+        <div class="bar-left">
+          <h1 class="page-title">{{ route.meta.title || 'AI Nexus' }}</h1>
+        </div>
+
+        <div class="bar-right">
+          <button class="icon-btn" @click="store.toggleTheme()" title="切换主题">
+            {{ store.isMinimalMode ? '●' : '☁' }}
+          </button>
+
+          <div class="user-menu-container" tabindex="0" @blur="showUserMenu = false">
+            <div class="user-trigger" @click="showUserMenu = !showUserMenu">
+              <img v-if="authStore.user?.avatar" :src="getFullUrl(authStore.user.avatar)" class="avatar-img">
+              <div v-else class="avatar-circle">{{ userInitial }}</div>
+
+              <span class="user-name">{{ authStore.user?.nickname || 'User' }}</span>
+              <span class="arrow">▼</span>
+            </div>
+
+            <transition name="drop-fade">
+              <div v-if="showUserMenu" class="dropdown-menu">
+                <div class="menu-item" @click="openProfileModal">
+                  <span>👤</span> 个人中心
+                </div>
+                <div class="divider"></div>
+                <div class="menu-item logout" @click="handleLogout">
+                  <span>⏻</span> 退出登录
+                </div>
+              </div>
+            </transition>
+          </div>
+        </div>
+      </header>
+
+      <div class="content-view">
+        <router-view v-slot="{ Component }">
+          <transition name="fade" mode="out-in">
+            <component :is="Component" />
+          </transition>
+        </router-view>
+      </div>
+    </main>
+
+    <div v-if="showProfileModal" class="modal-mask">
+      <div class="modal-box profile-box">
+        <div class="modal-header">
+          <h3>个人中心</h3>
+          <span class="close-btn" @click="showProfileModal = false">×</span>
+        </div>
+
+        <div class="modal-tabs">
+          <button :class="{active: profileTab==='info'}" @click="profileTab='info'">基本信息</button>
+          <button :class="{active: profileTab==='security'}" @click="profileTab='security'">安全设置</button>
+        </div>
+
+        <div v-if="profileTab==='info'" class="modal-body">
+          <div class="avatar-row">
+            <div class="current-avatar">
+              <img v-if="previewAvatar" :src="getFullUrl(previewAvatar)" class="big-avatar">
+              <img v-else-if="profileForm.avatar" :src="getFullUrl(profileForm.avatar)" class="big-avatar">
+              <div v-else class="big-avatar-placeholder">{{ userInitial }}</div>
+            </div>
+            <button class="btn-outline" @click="showImageSelector = true">更换头像</button>
+          </div>
+
+          <div class="form-item">
+            <label>昵称</label>
+            <input v-model="profileForm.nickname" class="modal-input">
+          </div>
+          <div class="form-item">
+            <label>账号 (不可修改)</label>
+            <input v-model="profileForm.username" class="modal-input disabled" disabled>
+          </div>
+
+          <button class="btn-confirm full-width" @click="handleUpdateProfile">保存修改</button>
+        </div>
+
+        <div v-if="profileTab==='security'" class="modal-body">
+          <div class="form-item">
+            <label>旧密码</label>
+            <input v-model="pwdForm.old_password" type="password" class="modal-input">
+          </div>
+          <div class="form-item">
+            <label>新密码</label>
+            <input v-model="pwdForm.new_password" type="password" class="modal-input">
+          </div>
+          <div class="form-item">
+            <label>确认新密码</label>
+            <input v-model="pwdForm.confirm_password" type="password" class="modal-input">
+          </div>
+          <button class="btn-confirm full-width" @click="handleChangePassword">修改密码</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showImageSelector" class="modal-mask" style="z-index: 10000;">
+      <div class="modal-box" style="width: 500px;">
+        <div class="modal-header">
+          <h3>选择图片</h3>
+          <span class="close-btn" @click="showImageSelector = false">×</span>
+        </div>
+        <div class="modal-body no-pad">
+          <ImageSelector category="avatar" @confirm="handleAvatarSelected" @cancel="showImageSelector = false" />
+        </div>
+      </div>
+    </div>
+
+  </div>
+</template>
+
+<script setup>
+import { ref, computed } from 'vue'
+import { useRoute } from 'vue-router'
+import { useProjectStore } from '@/stores/project'
+import { useAuthStore } from '@/stores/auth'
+import { useDialogStore } from '@/stores/dialog'
+import { authApi } from '@/api'
+import GlobalDialog from '@/components/GlobalDialog.vue'
+import ImageSelector from '@/components/ImageSelector.vue'
+// 🔥 已移除 ProjectMeta 引用
+
+const route = useRoute()
+const store = useProjectStore()
+const authStore = useAuthStore()
+const dialog = useDialogStore()
+
+const isBlankLayout = computed(() => route.meta.layout === 'blank')
+const showUserMenu = ref(false)
+const showProfileModal = ref(false)
+const showImageSelector = ref(false)
+const profileTab = ref('info')
+
+// 表单数据
+const profileForm = ref({ username: '', nickname: '', avatar: '' })
+const previewAvatar = ref('') // 仅用于弹窗内临时预览
+const pwdForm = ref({ old_password: '', new_password: '', confirm_password: '' })
+
+const userInitial = computed(() => {
+  const name = authStore.user?.nickname || authStore.user?.username || 'U'
+  return name[0].toUpperCase()
+})
+
+const getFullUrl = (path) => {
+  if (!path) return ''
+  if (path.startsWith('http')) return path
+  // 这里的地址必须和后端运行地址一致
+  return `http://127.0.0.1:8000${path}`
+}
+
+const handleLogout = async () => {
+  const isConfirmed = await dialog.confirm('确定要退出登录吗？', '退出确认')
+  if(isConfirmed) {
+    store.resetProject()
+    authStore.logout()
+  }
+}
+
+// 打开个人中心
+const openProfileModal = () => {
+  showUserMenu.value = false
+  showProfileModal.value = true
+  profileTab.value = 'info'
+
+  // 🔥 初始化表单数据 (从 Store 复制一份)
+  profileForm.value.username = authStore.user.username || ''
+  profileForm.value.nickname = authStore.user.nickname || ''
+  profileForm.value.avatar = authStore.user.avatar || ''
+  previewAvatar.value = '' // 清空预览
+
+  pwdForm.value = { old_password: '', new_password: '', confirm_password: '' }
+}
+
+// 🔥 核心修复：处理图片库选中的图片
+const handleAvatarSelected = (url) => {
+  showImageSelector.value = false
+  // 这里只更新表单和预览，不立即提交 API
+  profileForm.value.avatar = url
+  previewAvatar.value = url
+}
+
+// 🔥 核心修复：提交所有修改 (昵称 + 头像)
+const handleUpdateProfile = async () => {
+  try {
+    const payload = {
+      nickname: profileForm.value.nickname
+    }
+    // 只有当 avatar 有值时才传给后端
+    if (profileForm.value.avatar) {
+      payload.avatar = profileForm.value.avatar
+    }
+
+    const res = await authApi.updateProfile(payload)
+
+    // 🔥 更新本地 Store (根据后端返回的最新数据)
+    authStore.updateUser({
+      nickname: res.data.user_info.nickname,
+      avatar: res.data.user_info.avatar
+    })
+
+    dialog.show("个人信息已保存", "Success")
+    showProfileModal.value = false // 保存成功后关闭弹窗
+  } catch(e) {
+    console.error(e)
+    dialog.show("更新失败: " + (e.response?.data?.detail || e.message), "Error")
+  }
+}
+
+const handleChangePassword = async () => {
+  if (pwdForm.value.new_password !== pwdForm.value.confirm_password) {
+    return dialog.show("两次密码输入不一致", "错误")
+  }
+  if (!pwdForm.value.old_password) return dialog.show("请输入旧密码", "错误")
+
+  try {
+    await authApi.changePassword({
+      old_password: pwdForm.value.old_password,
+      new_password: pwdForm.value.new_password
+    })
+    dialog.show("密码修改成功，下次登录请使用新密码", "Success")
+    pwdForm.value = { old_password: '', new_password: '', confirm_password: '' }
+  } catch(e) {
+    dialog.show(e.response?.data?.detail || "修改失败", "Error")
+  }
+}
+</script>
+
+<style scoped>
+/* 保持原有布局样式... */
+.blank-layout { width: 100vw; height: 100vh; overflow: hidden; background: #F3F5F9; }
+.app-shell { display: flex; width: 100vw; height: 100vh; padding: 20px; gap: 24px; overflow: hidden; position: relative; }
+.bg-layer { position: fixed; inset: 0; z-index: -1; background: linear-gradient(135deg, #E2EBF5 0%, #D4DDEE 50%, #E3E4F3 100%); }
+.orb { position: absolute; border-radius: 50%; filter: blur(80px); opacity: 0.6; animation: float 20s infinite ease-in-out; }
+.orb-1 { width: 600px; height: 600px; background: #C8D5F3; top: -200px; left: -100px; }
+.orb-2 { width: 500px; height: 500px; background: #D6D2F5; bottom: -100px; right: -100px; animation-delay: -10s; }
+@keyframes float { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(30px, 50px); } }
+
+.sidebar { width: 260px; background: rgba(255, 255, 255, 0.7); backdrop-filter: blur(20px); border: 1px solid rgba(255,255,255,0.6); border-radius: 20px; padding: 24px; display: flex; flex-direction: column; flex-shrink: 0; box-shadow: 0 4px 20px rgba(0,0,0,0.02); }
+.logo-area { display: flex; align-items: center; gap: 12px; margin-bottom: 40px; font-weight: 700; font-size: 1.2rem; }
+.logo-box { background: #000; color: #fff; width: 32px; height: 32px; border-radius: 8px; display: flex; align-items: center; justify-content: center; }
+.nav-list { display: flex; flex-direction: column; gap: 8px; }
+.nav-item { display: flex; align-items: center; gap: 12px; padding: 12px 16px; text-decoration: none; color: #666; border-radius: 12px; font-weight: 500; font-size: 0.95rem; transition: all 0.2s; }
+.nav-item:hover { background: rgba(255,255,255,0.5); color: #000; }
+.nav-item.active { background: #000; color: #fff; box-shadow: 0 4px 12px rgba(0,0,0,0.15); }
+.main-body { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.top-bar { height: 60px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-shrink: 0; }
+.page-title { font-size: 1.5rem; font-weight: 700; margin: 0; color: #111; }
+.bar-right { display: flex; gap: 12px; align-items: center; }
+.icon-btn { width: 40px; height: 40px; border-radius: 12px; background: rgba(255,255,255,0.6); border: 1px solid rgba(255,255,255,0.5); cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 1.1rem; color: #333; transition: all 0.2s; }
+.icon-btn:hover { background: #fff; transform: translateY(-2px); box-shadow: 0 4px 10px rgba(0,0,0,0.05); }
+.content-view { flex: 1; overflow: hidden; border-radius: 20px; position: relative; }
+
+/* 用户菜单 */
+.user-menu-container { position: relative; outline: none; }
+.user-trigger { display: flex; align-items: center; gap: 10px; padding: 6px 12px 6px 6px; background: rgba(255,255,255,0.6); border-radius: 20px; cursor: pointer; transition: all 0.2s; border: 1px solid rgba(255,255,255,0.5); }
+.user-trigger:hover { background: #fff; box-shadow: 0 4px 12px rgba(0,0,0,0.05); }
+.avatar-circle { width: 32px; height: 32px; background: #000; color: #fff; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 0.9rem; }
+.avatar-img { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; border: 1px solid rgba(0,0,0,0.1); }
+.user-name { font-size: 0.9rem; font-weight: 600; color: #333; }
+.arrow { font-size: 0.7rem; color: #999; }
+.dropdown-menu { position: absolute; top: 110%; right: 0; width: 160px; background: #fff; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.1); padding: 6px; z-index: 50; border: 1px solid rgba(0,0,0,0.05); }
+.menu-item { padding: 10px 12px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; gap: 8px; font-size: 0.9rem; color: #555; transition: background 0.1s; }
+.menu-item:hover { background: #F3F4F6; color: #111; }
+.divider { height: 1px; background: #F3F4F6; margin: 4px 0; }
+.menu-item.logout { color: #EF4444; }
+.menu-item.logout:hover { background: #FEF2F2; }
+
+/* 弹窗部分 */
+.modal-mask { position: fixed; inset: 0; background: rgba(0,0,0,0.3); display: flex; align-items: center; justify-content: center; z-index: 999; backdrop-filter: blur(4px); }
+.modal-box { background: #fff; padding: 24px; border-radius: 20px; width: 420px; box-shadow: 0 25px 60px rgba(0,0,0,0.2); }
+.profile-box { padding: 0; overflow: hidden; }
+.modal-header { padding: 20px 24px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #F3F4F6; }
+.modal-header h3 { margin: 0; font-size: 1.1rem; }
+.close-btn { font-size: 1.5rem; color: #999; cursor: pointer; }
+.modal-tabs { display: flex; border-bottom: 1px solid #F3F4F6; margin-bottom: 20px; }
+.modal-tabs button { flex: 1; padding: 14px; border: none; background: transparent; cursor: pointer; font-size: 0.9rem; color: #666; border-bottom: 2px solid transparent; transition: all 0.2s; }
+.modal-tabs button.active { color: #000; font-weight: 600; border-bottom-color: #000; }
+.modal-body { padding: 24px; }
+.avatar-row { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
+.current-avatar { width: 64px; height: 64px; border-radius: 50%; overflow: hidden; background: #f0f0f0; border: 1px solid #ddd; }
+.big-avatar { width: 100%; height: 100%; object-fit: cover; }
+.big-avatar-placeholder { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 1.5rem; color: #999; }
+.btn-outline { padding: 6px 12px; border: 1px solid #ddd; background: #fff; border-radius: 8px; cursor: pointer; font-size: 0.85rem; }
+.form-item { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
+.form-item label { font-size: 0.8rem; color: #666; font-weight: 500; }
+.modal-input { padding: 10px 12px; border: 1px solid #E5E7EB; border-radius: 8px; outline: none; background: #F9FAFB; transition: border 0.2s; width: 100%; }
+.modal-input:focus { border-color: #000; background: #fff; }
+.modal-input.disabled { color: #999; cursor: not-allowed; }
+.btn-confirm { background: #111; color: #fff; padding: 12px; border-radius: 10px; border: none; font-weight: 600; cursor: pointer; transition: transform 0.1s; }
+.btn-confirm:active { transform: scale(0.98); }
+.full-width { width: 100%; }
+.no-pad { padding: 0; }
+
+.fade-enter-active, .fade-leave-active { transition: opacity 0.2s ease; }
+.fade-enter-from, .fade-leave-to { opacity: 0; }
+.drop-fade-enter-active, .drop-fade-leave-active { transition: all 0.2s ease; }
+.drop-fade-enter-from, .drop-fade-leave-to { opacity: 0; transform: translateY(-10px) scale(0.95); }
+</style>
+src\main.js:
+import { createApp } from 'vue'
+import { createPinia } from 'pinia'
+import App from './App.vue'
+import router from './router' // 新增
+import './assets/base.css'
+
+const app = createApp(App)
+
+app.use(createPinia())
+app.use(router) // 新增
+app.mount('#app')
+src\api\index.js:
+// src/api/index.js
+import axios from 'axios'
+import router from '@/router'
+
+const api = axios.create({
+  baseURL: 'http://127.0.0.1:8000',
+  timeout: 30000
+})
+
+api.interceptors.request.use(
+  config => {
+    const token = localStorage.getItem('trinity_auth_token')
+    if (token) config.headers.Authorization = `Bearer ${token}`
+    return config
+  },
+  error => Promise.reject(error)
+)
+
+api.interceptors.response.use(
+  res => res,
+  err => {
+    if (err.response && err.response.status === 401) {
+      localStorage.removeItem('trinity_auth_token')
+      router.push('/login')
+    }
+    return Promise.reject(err)
+  }
+)
+
+export const authApi = {
+  login: (username, password) => {
+    const formData = new FormData()
+    formData.append('username', username)
+    formData.append('password', password)
+    return api.post('/auth/token', formData)
+  },
+  sendCode: (email) => api.post('/auth/send-code', { email: email }),
+  register: (data) => api.post('/auth/register', data),
+  updateProfile: (data) => api.post('/auth/update-profile', data),
+  changePassword: (data) => api.post('/auth/change-password', data),
+
+  // 🔥 新增：忘记密码相关
+  sendForgotPasswordCode: (email) => api.post('/auth/forgot-password/send-code', { email }),
+  resetPassword: (data) => api.post('/auth/forgot-password/reset', data)
+}
+
+export const imageApi = {
+  upload: (formData) => api.post('/images/upload', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' }
+  }),
+  list: (category) => api.get('/images/list', { params: { category } })
+}
+
+export const styleRefApi = {
+  add: (data) => api.post('/style-ref/add', data),
+  list: () => api.get('/style-ref/list'),
+  delete: (id) => api.delete(`/style-ref/${id}`)
+}
+
+export const projectApi = {
+  create: (data) => api.post('/project/create', data),
+  list: () => api.get('/project/list'),
+  delete: (id) => api.delete(`/project/${id}`),
+  generate: (projectId, instruction) => api.post('/project/generate', { project_id: projectId, human_instruction: instruction }),
+  rollback: (projectId, chapterNum) => api.post('/project/rollback', { project_id: projectId, target_chapter: chapterNum }),
+  getLogs: (projectId) => api.get(`/project/${projectId}/logs`),
+  getStory: (projectId) => api.get(`/project/${projectId}/story`),
+  getChapters: (projectId) => api.get(`/project/${projectId}/chapters`),
+  getDetails: (projectId) => api.get(`/project/${projectId}/details`),
+  getState: (projectId) => api.get(`/project/${projectId}/state`),
+  addCharacter: (data) => api.post('/project/character/add', data),
+  updateCharacter: (data) => api.post('/project/character/update', data),
+  assist: (data) => api.post('/project/assist', data),
+  export: (projectId, format) => api.get(`/project/${projectId}/export`, {
+    params: { format },
+    responseType: 'blob'
+  }),
+}
+
+export const settingsApi = {
+  // LLM Credentials
+  getCredentials: () => api.get('/settings/credentials'),
+  saveCredential: (data) => api.post('/settings/credentials', data),
+  deleteCredential: (id) => api.delete(`/settings/credentials/${id}`),
+  updateCredential: (id, data) => api.put(`/settings/credentials/${id}`, data),
+  activateCredential: (id) => api.post(`/settings/credentials/${id}/activate`),
+  testConnection: (data) => api.post('/settings/test-connection', data),
+
+  // Preferences
+  getPreferences: () => api.get('/settings/preferences'),
+  savePreferences: (data) => api.put('/settings/preferences', data),
+
+  // RAG Configs
+  getRagConfigs: () => api.get('/settings/rag-config'),
+  createRagConfig: (data) => api.post('/settings/rag-config', data),
+  updateRagConfig: (id, data) => api.put(`/settings/rag-config/${id}`, data),
+  deleteRagConfig: (id) => api.delete(`/settings/rag-config/${id}`),
+  activateRagConfig: (id) => api.post(`/settings/rag-config/${id}/activate`),
+  testRagConnection: (data) => api.post('/settings/rag-config/test', data)
+}
+src\assets\base.css:
+/* src/assets/base.css */
+
+:root {
+  --text-main: #111;
+  --text-sub: #666;
+  --bg-body: #F3F5F9;
+  --accent-color: #000;
+
+  /* 玻璃拟态面板背景 */
+  --panel-bg: rgba(255, 255, 255, 0.75);
+  --panel-border: 1px solid rgba(255, 255, 255, 0.8);
+  --panel-shadow: 0 8px 32px rgba(0, 0, 0, 0.04);
+
+  --radius: 16px;
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body { width: 100%; height: 100%; overflow: hidden; }
+
+body {
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  color: var(--text-main);
+  line-height: 1.5;
+  /* 默认背景透明，依靠 App.vue 里的 bg-layer */
+  background-color: transparent;
+  transition: background 0.3s;
+}
+
+/* 极简模式：纯色背景 */
+body.minimal-mode {
+  background-color: #F5F5F7;
+}
+
+#app { width: 100%; height: 100%; position: relative; z-index: 1; }
+
+/* ================= 背景层 ================= */
+.bg-layer {
+  position: fixed; inset: 0; z-index: -1;
+  /* 冷色系：安静、未来感、浅紫蓝渐变 */
+  background: linear-gradient(135deg, #E2EBF5 0%, #D4DDEE 50%, #E3E4F3 100%);
+  opacity: 1;
+  transition: opacity 0.5s;
+}
+
+body.minimal-mode .bg-layer { opacity: 0; }
+
+/* 光球动画 (让背景有一点点流动感) */
+.orb { position: absolute; border-radius: 50%; filter: blur(80px); opacity: 0.6; animation: float 20s infinite ease-in-out; }
+.orb-1 { width: 600px; height: 600px; background: #C8D5F3; top: -200px; left: -100px; }
+.orb-2 { width: 500px; height: 500px; background: #D6D2F5; bottom: -100px; right: -100px; animation-delay: -10s; }
+
+@keyframes float {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(30px, 50px); }
+}
+
+/* ================= 通用面板 ================= */
+.panel {
+  background: var(--panel-bg);
+  border: var(--panel-border);
+  box-shadow: var(--panel-shadow);
+  border-radius: var(--radius);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}
+
+/* ================= 输入框/Select 美化 ================= */
+input, select, textarea, button { font-family: inherit; }
+
+/* 去除默认边框，使用柔和风格 */
+.input-clean,
+.modal-input,
+select.input-clean {
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.5);
+  border-radius: 12px;
+  padding: 10px 14px;
+  outline: none;
+  transition: all 0.2s;
+  color: var(--text-main);
+  font-size: 0.9rem;
+  width: 100%;
+  box-shadow: inset 0 1px 2px rgba(0,0,0,0.03);
+}
+
+.input-clean:focus,
+.modal-input:focus,
+select.input-clean:focus {
+  background: #fff;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.05), inset 0 0 0 1px rgba(0,0,0,0.05);
+}
+
+/* 滚动条 */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.1); border-radius: 10px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(0,0,0,0.2); }
+src\components\ControlPanel.vue:
+<template>
+  <div class="control-actions">
+
+    <button
+      @click="handleGenerate"
+      :disabled="isGenerating"
+      class="btn-compact primary-action"
+    >
+      <span class="icon-box">{{ isGenerating ? '⏳' : '✨' }}</span>
+      <span class="label">{{ isGenerating ? '生成中...' : '继续生成' }}</span>
+    </button>
+
+    <button @click="handleViewStory" class="btn-compact primary-action">
+      <span class="icon-box">📖</span>
+      <span class="label">查看正文</span>
+    </button>
+
+    <button @click="handleReset" class="btn-compact danger-action">
+      <span class="icon-box">🗑️</span>
+      <span class="label">重置项目</span>
+    </button>
+
+  </div>
+</template>
+
+<script setup>
+import { ref } from 'vue'
+import { useProjectStore } from '@/stores/project'
+import { useDialogStore } from '@/stores/dialog'
+import { projectApi } from '@/api'
+
+const store = useProjectStore()
+const dialog = useDialogStore()
+const isGenerating = ref(false)
+
+// 🔥 核心修复：处理参数类型
+const handleGenerate = async (customInst) => {
+  // 1. 检查项目ID
+  if (!store.projectId) {
+    dialog.show('请先在右上角新建或加载一个项目。', '无活动项目')
+    return
+  }
+
+  // 2. 🔥 关键修复：防止 Vue 把事件对象(Event)当成指令传给后端
+  // 如果 customInst 是字符串（比如来自上帝模式的调用），就用它；
+  // 如果是事件对象（点击按钮触发）或 undefined，就变成空字符串。
+  const instruction = (typeof customInst === 'string') ? customInst : ""
+
+  isGenerating.value = true
+  try {
+    // 3. 调用 API
+    await projectApi.generate(store.projectId, instruction)
+
+    // 给一点延迟动画
+    setTimeout(() => { isGenerating.value = false }, 3000)
+
+  } catch (e) {
+    console.error(e) // 打印错误方便调试
+    dialog.show("生成请求失败: " + (e.response?.data?.detail || e.message), "系统错误")
+    isGenerating.value = false
+  }
+}
+
+const handleViewStory = async () => {
+  if (!store.projectId) return
+  try {
+    const res = await projectApi.getStory(store.projectId)
+    console.log("=== 正文内容 ===")
+    console.log(res.data.content)
+
+    // 简单的弹窗提示，或者你可以只在控制台看
+    dialog.show("正文内容已输出到浏览器控制台 (F12)，或请前往【创作室】查看完整排版。", "获取成功")
+  } catch(e) {
+    dialog.show("获取正文失败", "错误")
+  }
+}
+
+const handleReset = async () => {
+  const isConfirmed = await dialog.confirm('确定要清除本地项目记录吗？此操作无法撤销。', '高风险操作')
+
+  if(isConfirmed) {
+    store.resetProject()
+    location.reload()
+  }
+}
+</script>
+
+<style scoped>
+.control-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+}
+
+.btn-compact {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 36px;
+  border-radius: 18px;
+  border: 1px solid transparent;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  background: #FFFFFF;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.02);
+  color: #555;
+}
+
+.btn-compact .icon-box {
+  font-size: 0.95rem;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+}
+
+.btn-compact:active {
+  transform: scale(0.96);
+}
+
+.primary-action {
+  color: #333;
+  border: 1px solid rgba(0,0,0,0.08);
+}
+
+.primary-action:hover {
+  background: #111;
+  color: #fff;
+  border-color: #111;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+  transform: translateY(-1px);
+}
+
+.danger-action {
+  color: #EF4444;
+  border: 1px solid transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.danger-action:hover {
+  background: #FEF2F2;
+  border-color: rgba(239, 68, 68, 0.2);
+  color: #B91C1C;
+}
+
+.btn-compact:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  transform: none !important;
+  background: #F3F4F6 !important;
+  color: #AAA !important;
+  border-color: transparent !important;
+}
+</style>
+src\components\Editor.vue:
+<template>
+  <div class="editor-container">
+
+    <div class="chapter-sidebar">
+      <div class="sidebar-header">
+        <span class="header-title">章节大纲</span>
+        <span class="count-badge">{{ displayChapters.length }}</span>
+      </div>
+
+      <div class="chapter-list">
+        <div v-if="displayChapters.length === 0" class="empty-state">
+          等待生成...
+        </div>
+
+        <div
+          v-for="chap in displayChapters"
+          :key="chap.chapter_num"
+          class="chapter-item"
+          :class="{ active: activeNum === chap.chapter_num, streaming: chap.isStreaming }"
+          @click="selectChapter(chap)"
+        >
+          <div class="item-inner">
+            <span class="chap-num">CH.{{ chap.chapter_num }}</span>
+            <span class="chap-title" :title="chap.title">
+              {{ chap.title }}
+              <span v-if="chap.isStreaming" class="pulse-dot-small"></span>
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="main-editor-area">
+      <div class="editor-toolbar">
+        <div class="toolbar-left">
+          <span class="status-text" v-if="store.isStreaming && activeNum === streamingChapterNum">
+            <span class="pulse-dot"></span> 正在接收信号...
+          </span>
+          <span class="status-text" v-else-if="activeNum">
+            正在阅读: 第 {{ activeNum }} 章
+          </span>
+        </div>
+
+        <div class="toolbar-right">
+          <button class="tool-btn" @click="handleExport('docx')" title="导出为 Word">
+            📥 导出 Docx
+          </button>
+
+          <div class="divider-v"></div>
+
+          <button
+            v-if="activeNum > 0 && !store.isStreaming"
+            @click="handleRewrite"
+            class="tool-btn btn-danger"
+            title="删除本章及之后所有内容重新生成"
+          >
+            ↺ 重写后续
+          </button>
+          <div class="divider-v"></div>
+          <button class="tool-btn" @click="handleAiAssist('expand')" :disabled="store.isStreaming">✨ 扩写</button>
+          <button class="tool-btn" @click="handleAiAssist('polish')" :disabled="store.isStreaming">🪄 润色</button>
+        </div>
+      </div>
+
+      <textarea
+        ref="editorRef"
+        class="text-input"
+        :value="displayContent"
+        @input="handleInput"
+        :placeholder="store.isStreaming ? '正在接收来自平行宇宙的信号...' : '选择左侧章节开始阅读或编辑...'"
+        :disabled="isReadOnly"
+      ></textarea>
+    </div>
+
+  </div>
+</template>
+
+<script setup>
+import { ref, computed, onMounted, watch, nextTick } from 'vue'
+import { useProjectStore } from '@/stores/project'
+import { projectApi } from '@/api'
+import { useDialogStore } from '@/stores/dialog'
+
+const store = useProjectStore()
+const dialog = useDialogStore()
+
+const chapters = ref([])
+const activeNum = ref(0)
+const editorRef = ref(null)
+
+// 本地编辑缓存 (防止用户修改了内容还没保存就切走了)
+// Key: chapter_num, Value: content
+const localEdits = ref({})
+
+// 正在生成的章节号 (从日志或逻辑推断，通常是最后一章+1)
+const streamingChapterNum = computed(() => {
+  if (!store.isStreaming) return null
+  // 如果现有章节列表非空，猜测下一章就是 max + 1
+  if (chapters.value.length > 0) {
+    return chapters.value[chapters.value.length - 1].chapter_num + 1
+  }
+  return 1
+})
+
+// 🔥 核心逻辑：构造显示列表
+// 如果正在生成，手动把“第 N+1 章”加到列表里，让用户能看到也能点
+const displayChapters = computed(() => {
+  const list = [...chapters.value]
+
+  if (store.isStreaming && streamingChapterNum.value) {
+    // 检查列表里是否已经有了这一章 (防止重复)
+    const exists = list.find(c => c.chapter_num === streamingChapterNum.value)
+    if (!exists) {
+      list.push({
+        chapter_num: streamingChapterNum.value,
+        title: "正在生成中...",
+        content: "",
+        isStreaming: true // 标记位
+      })
+    }
+  }
+  return list
+})
+
+// 🔥 核心逻辑：当前编辑器显示什么？
+const displayContent = computed(() => {
+  // 情况1：正在查看“正在生成”的那一章
+  if (store.isStreaming && activeNum.value === streamingChapterNum.value) {
+    return store.streamContent
+  }
+
+  // 情况2：查看已存在的章节 (优先显示本地修改过的，没有则显示数据库的)
+  if (activeNum.value) {
+    if (localEdits.value[activeNum.value] !== undefined) {
+      return localEdits.value[activeNum.value]
+    }
+    const target = chapters.value.find(c => c.chapter_num === activeNum.value)
+    return target ? target.content : ""
+  }
+
+  return ""
+})
+
+// 是否只读 (生成时，只能看流，不能改流；看旧章节可以改)
+const isReadOnly = computed(() => {
+  if (store.isStreaming && activeNum.value === streamingChapterNum.value) return true
+  if (!activeNum.value) return true
+  return false
+})
+
+// 处理输入 (支持修改旧章节)
+const handleInput = (e) => {
+  if (isReadOnly.value) return
+  localEdits.value[activeNum.value] = e.target.value
+}
+
+// 获取章节列表
+const fetchChapters = async () => {
+  if (!store.projectId) return
+  try {
+    const res = await projectApi.getChapters(store.projectId)
+    chapters.value = res.data
+    return res.data
+  } catch(e) {}
+}
+
+// 切换章节
+const selectChapter = (chap) => {
+  activeNum.value = chap.chapter_num
+}
+
+// 自动刷新逻辑 (SSE 结束信号)
+watch(() => store.needRefresh, async () => {
+  const newChapters = await fetchChapters()
+
+  // 生成结束后，自动选中最新那一章
+  if (newChapters && newChapters.length > 0) {
+    const lastChapter = newChapters[newChapters.length - 1]
+    activeNum.value = lastChapter.chapter_num
+
+    // 清空流式缓存，因为它已经存入数据库了
+    // 此时 displayContent 会自动切换到读取 chapters 数据
+  }
+})
+
+// 监听流式状态：开始生成时，自动跳到新章节
+watch(() => store.isStreaming, (isStreaming) => {
+  if (isStreaming) {
+    if (streamingChapterNum.value) {
+      activeNum.value = streamingChapterNum.value
+    }
+    // 开启自动滚动
+    nextTick(autoScrollStream)
+  }
+})
+
+// 流式滚动
+const autoScrollStream = () => {
+    if (!store.isStreaming) return
+    // 只有当用户正在看正在生成的这一章时，才自动滚动
+    if (activeNum.value === streamingChapterNum.value && editorRef.value) {
+        editorRef.value.scrollTop = editorRef.value.scrollHeight
+    }
+    requestAnimationFrame(autoScrollStream)
+}
+
+// 导出
+const handleExport = async (format) => {
+  if (!store.projectId) return
+  if (chapters.value.length === 0) return dialog.show("暂无章节可导出", "提示")
+
+  try {
+    const res = await projectApi.export(store.projectId, format)
+    const blob = new Blob([res.data], {
+      type: format === 'docx'
+        ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        : 'text/plain'
+    })
+    const url = window.URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.setAttribute('download', `${store.projectName}.${format}`)
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    window.URL.revokeObjectURL(url)
+    dialog.show("导出成功！", "Success")
+  } catch (e) {
+    dialog.show("导出失败", "Error")
+  }
+}
+
+// 回滚
+const handleRewrite = async () => {
+  if (!store.projectId || !activeNum.value) return
+  const confirmMsg = `⚠️ 警告：确定要重写 [第 ${activeNum.value} 章] 吗？\n\n此操作将【永久删除】第 ${activeNum.value} 章及之后所有内容。`
+  const isConfirmed = await dialog.confirm(confirmMsg, "高风险操作")
+  if (isConfirmed) {
+    try {
+      await projectApi.rollback(store.projectId, activeNum.value)
+      dialog.show(`已回滚。请前往“工作台”点击“继续生成”。`, "回滚成功")
+      activeNum.value = 0
+      fetchChapters()
+    } catch(e) {
+      dialog.show("回滚失败: " + e.message, "Error")
+    }
+  }
+}
+
+// AI 辅助
+const handleAiAssist = async (action) => {
+  if (!store.projectId) return
+  const textarea = editorRef.value
+  if (!textarea) return
+
+  const start = textarea.selectionStart
+  const end = textarea.selectionEnd
+  const selectedText = displayContent.value.substring(start, end)
+
+  if (!selectedText || selectedText.trim().length === 0) {
+    dialog.show("请先用鼠标【选中】一段你想要处理的文字！", "操作提示")
+    return
+  }
+
+  const contextStart = Math.max(0, start - 500)
+  const contextText = displayContent.value.substring(contextStart, start)
+
+  // 临时替换显示
+  const before = displayContent.value.substring(0, start)
+  const after = displayContent.value.substring(end)
+
+  // 注意：这里需要直接修改 localEdits 才能更新视图
+  localEdits.value[activeNum.value] = before + "【🤖 AI 正在处理...】" + after
+
+  try {
+    const res = await projectApi.assist({
+      project_id: store.projectId,
+      text: selectedText,
+      action: action,
+      context: contextText
+    })
+    const newText = res.data.result
+    localEdits.value[activeNum.value] = before + newText + after
+
+  } catch (e) {
+    // 恢复
+    localEdits.value[activeNum.value] = before + selectedText + after
+    dialog.show("AI 处理失败: " + (e.response?.data?.detail || e.message), "Error")
+  }
+}
+
+onMounted(() => {
+  fetchChapters()
+})
+</script>
+
+<style scoped>
+.editor-container {
+  display: flex;
+  height: 100%;
+  width: 100%;
+  background: #fff;
+}
+
+.chapter-sidebar {
+  width: 280px;
+  border-right: 1px solid #E5E7EB;
+  display: flex;
+  flex-direction: column;
+  background: #FAFAFA;
+  flex-shrink: 0;
+}
+
+.sidebar-header {
+  padding: 16px 20px;
+  border-bottom: 1px solid #E5E7EB;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: #fff;
+}
+
+.header-title { font-weight: 700; color: #374151; font-size: 0.95rem; }
+.count-badge { background: #F3F4F6; color: #6B7280; font-size: 0.75rem; padding: 2px 8px; border-radius: 12px; font-weight: 600; border: 1px solid #E5E7EB; }
+
+.chapter-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.empty-state { padding: 40px 20px; text-align: center; color: #9CA3AF; font-size: 0.85rem; }
+
+.chapter-item {
+  padding: 12px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s;
+  border: 1px solid transparent;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.02);
+}
+
+.chapter-item:hover {
+  background: #F9FAFB;
+  border-color: #E5E7EB;
+  transform: translateX(2px);
+}
+
+.chapter-item.active {
+  background: #EFF6FF;
+  border-color: #BFDBFE;
+  box-shadow: 0 2px 4px rgba(37, 99, 235, 0.05);
+}
+
+/* 流式生成中的章节样式 */
+.chapter-item.streaming {
+  border-left: 3px solid #2563EB;
+  background: #F0F9FF;
+}
+
+.item-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.chapter-item.active .chap-num { color: #2563EB; }
+.chapter-item.active .chap-title { color: #1E40AF; font-weight: 600; }
+
+.chap-num { display: block; font-size: 0.7rem; color: #9CA3AF; font-weight: 600; letter-spacing: 0.5px; }
+.chap-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.9rem;
+  color: #374151;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 小绿点动画 */
+.pulse-dot-small {
+  width: 6px; height: 6px; background: #10B981; border-radius: 50%;
+  animation: pulse 1s infinite;
+  flex-shrink: 0;
+}
+
+.main-editor-area {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.editor-toolbar {
+  height: 56px;
+  border-bottom: 1px solid #E5E7EB;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 20px;
+  background: #FFF;
+}
+
+.status-text { font-size: 0.85rem; color: #6B7280; font-weight: 500; display: flex; align-items: center; gap: 6px; }
+.pulse-dot {
+  width: 8px; height: 8px; background: #2563EB; border-radius: 50%;
+  animation: pulse 1.5s infinite;
+}
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.4); } 70% { box-shadow: 0 0 0 6px rgba(37, 99, 235, 0); } 100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); } }
+
+.toolbar-right { display: flex; align-items: center; gap: 8px; }
+
+.tool-btn {
+  padding: 6px 12px;
+  background: #fff;
+  border: 1px solid #E5E7EB;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  color: #374151;
+  cursor: pointer;
+  transition: all 0.2s;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.02);
+}
+.tool-btn:hover { background: #F9FAFB; border-color: #D1D5DB; }
+.tool-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.btn-danger { color: #DC2626; background: #FEF2F2; border-color: #FECACA; }
+.btn-danger:hover { background: #FEE2E2; border-color: #FCA5A5; }
+
+.divider-v { width: 1px; height: 20px; background: #E5E7EB; margin: 0 8px; }
+
+.text-input {
+  flex: 1;
+  border: none;
+  resize: none;
+  outline: none;
+  padding: 40px;
+  font-size: 1.1rem;
+  line-height: 1.8;
+  color: #111827;
+  font-family: 'Georgia', 'Times New Roman', serif;
+  background: #FFF;
+  width: 100%;
+}
+
+.text-input:disabled { background: #F9FAFB; cursor: not-allowed; }
+</style>
+src\components\GlobalDialog.vue:
+<template>
+  <Teleport to="body">
+    <transition name="dialog-fade">
+      <div v-if="store.isVisible" class="dialog-mask">
+        <div class="dialog-box">
+
+          <div class="dialog-header">
+            <h3>{{ store.title }}</h3>
+          </div>
+
+          <div class="dialog-content">
+            <p>{{ store.message }}</p>
+          </div>
+
+          <div class="dialog-footer">
+            <button
+              v-if="store.type === 'confirm'"
+              class="btn-dialog cancel"
+              @click="store.handleAction(false)"
+            >
+              取消
+            </button>
+
+            <button
+              class="btn-dialog confirm"
+              @click="store.handleAction(true)"
+            >
+              确定
+            </button>
+          </div>
+
+        </div>
+      </div>
+    </transition>
+  </Teleport>
+</template>
+
+<script setup>
+import { useDialogStore } from '@/stores/dialog'
+const store = useDialogStore()
+</script>
+
+<style scoped>
+/* 遮罩层：深色磨砂背景 */
+.dialog-mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.2);
+  backdrop-filter: blur(8px);
+  z-index: 99999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 弹窗主体：像一块精致的瓷砖 */
+.dialog-box {
+  background: rgba(255, 255, 255, 0.95);
+  width: 90%;
+  max-width: 400px;
+  border-radius: 24px; /* 极致圆润 */
+  padding: 24px;
+  box-shadow:
+    0 20px 50px -10px rgba(0,0,0,0.15),
+    0 0 0 1px rgba(255,255,255,0.5) inset;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  transform-origin: center center;
+  border: 1px solid rgba(255,255,255,0.8);
+}
+
+.dialog-header h3 {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: #111;
+}
+
+.dialog-content p {
+  margin: 0;
+  font-size: 0.95rem;
+  color: #555;
+  line-height: 1.6;
+}
+
+.dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+/* 按钮通用样式 */
+.btn-dialog {
+  padding: 10px 20px;
+  border-radius: 12px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+  border: none;
+}
+
+/* 取消按钮 */
+.btn-dialog.cancel {
+  background: #F3F4F6;
+  color: #666;
+}
+.btn-dialog.cancel:hover {
+  background: #E5E7EB;
+  color: #333;
+}
+
+/* 确定按钮 */
+.btn-dialog.confirm {
+  background: #111;
+  color: #fff;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+}
+.btn-dialog.confirm:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(0,0,0,0.25);
+}
+
+/* 动画：Q弹的放大效果 */
+.dialog-fade-enter-active,
+.dialog-fade-leave-active {
+  transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.dialog-fade-enter-active .dialog-box,
+.dialog-fade-leave-active .dialog-box {
+  transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.dialog-fade-enter-from,
+.dialog-fade-leave-to {
+  opacity: 0;
+}
+
+.dialog-fade-enter-from .dialog-box {
+  transform: scale(0.9) translateY(10px);
+  opacity: 0;
+}
+.dialog-fade-leave-to .dialog-box {
+  transform: scale(0.95) translateY(10px);
+  opacity: 0;
+}
+</style>
+src\components\ImageSelector.vue:
+<template>
+  <div class="selector-container">
+
+    <div class="selector-tabs">
+      <div
+        class="tab-item"
+        :class="{ active: currentTab === 'library' }"
+        @click="currentTab = 'library'"
+      >
+        📂 图片库
+      </div>
+      <div
+        class="tab-item"
+        :class="{ active: currentTab === 'upload' }"
+        @click="currentTab = 'upload'"
+      >
+        ☁️ 上传新图
+      </div>
+    </div>
+
+    <div v-if="currentTab === 'library'" class="library-view">
+      <div v-if="loading" class="loading">加载中...</div>
+      <div v-else-if="images.length === 0" class="empty">暂无图片，请先上传</div>
+
+      <div v-else class="image-grid">
+        <div
+          v-for="img in images"
+          :key="img.id"
+          class="img-card"
+          :class="{ selected: selectedUrl === img.url }"
+          @click="selectImage(img.url)"
+        >
+          <img :src="getFullUrl(img.url)" loading="lazy">
+          <div class="check-icon" v-if="selectedUrl === img.url">✔</div>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="currentTab === 'upload'" class="upload-view">
+      <div
+        class="drop-zone"
+        @click="triggerFile"
+        @dragover.prevent
+        @drop.prevent="handleDrop"
+      >
+        <span class="icon">📷</span>
+        <p>点击或拖拽图片到此处</p>
+        <input type="file" ref="fileInput" @change="handleFileChange" accept="image/*" hidden>
+      </div>
+      <div v-if="uploading" class="uploading-tip">正在上传...</div>
+    </div>
+
+    <div class="selector-footer">
+      <button class="btn-cancel" @click="$emit('cancel')">取消</button>
+      <button
+        class="btn-confirm"
+        :disabled="!selectedUrl"
+        @click="$emit('confirm', selectedUrl)"
+      >
+        确定使用
+      </button>
+    </div>
+
+  </div>
+</template>
+
+<script setup>
+import { ref, onMounted } from 'vue'
+import { imageApi } from '@/api'
+
+const props = defineProps({
+  category: { type: String, default: 'general' }
+})
+
+const emit = defineEmits(['confirm', 'cancel'])
+
+const currentTab = ref('library')
+const images = ref([])
+const loading = ref(false)
+const uploading = ref(false)
+const selectedUrl = ref('')
+const fileInput = ref(null)
+
+const getFullUrl = (path) => `http://127.0.0.1:8000${path}`
+
+const fetchImages = async () => {
+  loading.value = true
+  try {
+    // 暂时获取所有图片，也可以传 props.category 过滤
+    const res = await imageApi.list()
+    images.value = res.data
+  } catch (e) {
+    console.error(e)
+  } finally {
+    loading.value = false
+  }
+}
+
+const selectImage = (url) => {
+  selectedUrl.value = url
+}
+
+// --- 上传逻辑 ---
+const triggerFile = () => fileInput.value.click()
+
+const handleFile = async (file) => {
+  if (!file) return
+  uploading.value = true
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('category', props.category) // 传入分类，如 avatar
+
+  try {
+    const res = await imageApi.upload(formData)
+    // 上传成功后，自动选中并切回列表
+    await fetchImages()
+    selectedUrl.value = res.data.image.url
+    currentTab.value = 'library'
+  } catch (e) {
+    alert("上传失败")
+  } finally {
+    uploading.value = false
+  }
+}
+
+const handleFileChange = (e) => handleFile(e.target.files[0])
+const handleDrop = (e) => handleFile(e.dataTransfer.files[0])
+
+onMounted(fetchImages)
+</script>
+
+<style scoped>
+.selector-container {
+  display: flex;
+  flex-direction: column;
+  height: 400px;
+}
+
+.selector-tabs {
+  display: flex;
+  border-bottom: 1px solid #eee;
+  margin-bottom: 16px;
+}
+
+.tab-item {
+  padding: 10px 20px;
+  cursor: pointer;
+  font-weight: 500;
+  color: #666;
+  border-bottom: 2px solid transparent;
+  transition: all 0.2s;
+}
+.tab-item:hover { color: #333; }
+.tab-item.active { color: #000; border-bottom-color: #000; }
+
+.library-view {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.image-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
+  gap: 12px;
+}
+
+.img-card {
+  aspect-ratio: 1;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 2px solid transparent;
+  cursor: pointer;
+  position: relative;
+}
+.img-card img { width: 100%; height: 100%; object-fit: cover; }
+.img-card:hover { border-color: #ddd; }
+.img-card.selected { border-color: #2563EB; box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2); }
+
+.check-icon {
+  position: absolute; bottom: 4px; right: 4px;
+  background: #2563EB; color: #fff;
+  width: 16px; height: 16px; border-radius: 50%;
+  font-size: 10px; display: flex; align-items: center; justify-content: center;
+}
+
+.upload-view {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.drop-zone {
+  width: 100%;
+  height: 100%;
+  border: 2px dashed #ddd;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: #999;
+  transition: all 0.2s;
+}
+.drop-zone:hover { border-color: #2563EB; color: #2563EB; background: rgba(37,99,235,0.02); }
+.drop-zone .icon { font-size: 2rem; margin-bottom: 8px; }
+
+.selector-footer {
+  margin-top: 16px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #f5f5f5;
+}
+
+.btn-cancel { padding: 8px 16px; background: #f3f4f6; border: none; border-radius: 8px; cursor: pointer; }
+.btn-confirm { padding: 8px 16px; background: #000; color: #fff; border: none; border-radius: 8px; cursor: pointer; }
+.btn-confirm:disabled { opacity: 0.5; cursor: not-allowed; }
+</style>
+src\components\InitModal.vue:
+
+src\components\ProjectMeta.vue:
+<template>
+  <div class="meta-minimal">
+
+    <div class="divider"></div>
+
+    <div class="meta-header">
+      <span class="label">PROJECT ID</span>
+      <span class="value-mono">#{{ store.projectId || 'N/A' }}</span>
+    </div>
+
+    <div class="meta-row" v-if="keywordsList.length">
+      <div class="tags-container">
+        <span v-for="(tag, i) in keywordsList.slice(0, 3)" :key="i" class="mini-tag">
+          {{ tag }}
+        </span>
+        <span v-if="keywordsList.length > 3" class="mini-tag">+{{ keywordsList.length - 3 }}</span>
+      </div>
+    </div>
+
+    <div class="meta-row style-row" :title="projectStyle">
+      <span class="label">STYLE MATRIX</span>
+      <p class="style-text">
+        {{ projectStyle || 'Waiting for initialization...' }}
+      </p>
+    </div>
+
+  </div>
+</template>
+
+<script setup>
+import { ref, computed, onMounted, watch } from 'vue'
+import { useProjectStore } from '@/stores/project'
+import { projectApi } from '@/api'
+
+const store = useProjectStore()
+const rawKeywords = ref("")
+const projectStyle = ref("")
+
+// 将关键词字符串拆分为数组
+const keywordsList = computed(() => {
+  if (!rawKeywords.value) return []
+  return rawKeywords.value.split(/[,，、]/).filter(k => k.trim())
+})
+
+const fetchMeta = async () => {
+  if (!store.projectId) return
+  try {
+    const res = await projectApi.getDetails(store.projectId)
+    rawKeywords.value = res.data.keywords
+    projectStyle.value = res.data.style_desc
+  } catch(e) {
+    // 允许静默失败，不打扰用户
+  }
+}
+
+// 挂载时获取一次
+onMounted(fetchMeta)
+// 监听项目ID变化，切换项目时自动刷新
+watch(() => store.projectId, fetchMeta)
+</script>
+
+<style scoped>
+.meta-minimal {
+  /* 🔥 核心：自动占据上方剩余空间，从而把自己推到最底部 */
+  margin-top: auto;
+
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-family: 'Inter', sans-serif;
+  width: 100%; /* 确保占满宽度 */
+}
+
+/* 顶部细分割线 */
+.divider {
+  height: 1px;
+  background: rgba(0,0,0,0.06);
+  width: 100%;
+  margin-bottom: 4px;
+}
+
+/* 标题行样式 */
+.meta-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.label {
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: #999;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.value-mono {
+  font-family: 'Monaco', monospace;
+  color: #666;
+  font-size: 0.75rem;
+}
+
+/* 标签容器 */
+.tags-container {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* 迷你标签样式 */
+.mini-tag {
+  font-size: 0.7rem;
+  padding: 3px 8px;
+  border-radius: 6px;
+  /* 极淡的背景，融入侧边栏 */
+  background: rgba(0, 0, 0, 0.04);
+  color: #555;
+  border: 1px solid rgba(0,0,0,0.02);
+  white-space: nowrap;
+}
+
+/* 文风区域 */
+.style-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.style-text {
+  font-size: 0.75rem;
+  color: #777;
+  line-height: 1.5;
+
+  /* 限制只显示 3 行，超出省略，保持整洁 */
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
+
+  cursor: help; /* 鼠标放上去显示完整 */
+  transition: color 0.2s;
+}
+
+.style-text:hover {
+  color: #333;
+}
+</style>
+src\components\SelectMenu.vue:
+<template>
+  <div class="select-container" ref="triggerRef">
+    <div
+      class="select-trigger"
+      :class="{ 'is-open': isOpen }"
+      @click="toggle"
+    >
+      <span class="selected-text">{{ selectedLabel }}</span>
+      <span class="arrow-icon">▼</span>
+    </div>
+
+    <Teleport to="body">
+      <transition name="dropdown-anim">
+        <div
+          v-if="isOpen"
+          class="teleported-options-panel"
+          :style="panelStyle"
+          ref="panelRef"
+        >
+          <div
+            v-for="opt in options"
+            :key="opt.value"
+            class="option-item"
+            :class="{ 'is-active': modelValue === opt.value }"
+            @click="select(opt)"
+          >
+            <div class="opt-info">
+              <span class="opt-label">{{ opt.label }}</span>
+              <span v-if="opt.desc" class="opt-desc">{{ opt.desc }}</span>
+            </div>
+            <span v-if="modelValue === opt.value" class="check-mark">✓</span>
+          </div>
+        </div>
+      </transition>
+    </Teleport>
+  </div>
+</template>
+
+<script setup>
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
+
+const props = defineProps({
+  modelValue: [String, Number],
+  options: { type: Array, default: () => [] },
+  placeholder: { type: String, default: '请选择' }
+})
+
+const emit = defineEmits(['update:modelValue'])
+
+const isOpen = ref(false)
+const triggerRef = ref(null)
+const panelRef = ref(null)
+const panelStyle = ref({})
+
+// 计算显示文字
+const selectedLabel = computed(() => {
+  const target = props.options.find(o => o.value === props.modelValue)
+  return target ? target.label : props.placeholder
+})
+
+// 🚀 核心逻辑：动态计算位置
+const calculatePosition = () => {
+  if (!triggerRef.value) return
+  const rect = triggerRef.value.getBoundingClientRect()
+
+  // 强制设置坐标，基于视口 (Fixed 定位)
+  panelStyle.value = {
+    top: `${rect.bottom + 8}px`,  // 按钮底部向下 8px
+    left: `${rect.left}px`,       // 对齐左边
+    width: `${rect.width}px`,     // 宽度保持一致
+    minWidth: '200px'             // 最小宽度防止太窄
+  }
+}
+
+const toggle = async () => {
+  if (isOpen.value) {
+    isOpen.value = false
+  } else {
+    // 打开前先计算位置
+    calculatePosition()
+    isOpen.value = true
+  }
+}
+
+const select = (opt) => {
+  emit('update:modelValue', opt.value)
+  isOpen.value = false
+}
+
+// 点击外部关闭
+const handleClickOutside = (e) => {
+  if (
+    triggerRef.value && !triggerRef.value.contains(e.target) &&
+    panelRef.value && !panelRef.value.contains(e.target)
+  ) {
+    isOpen.value = false
+  }
+}
+
+// 页面滚动时关闭 (防止菜单错位)
+const handleScroll = () => {
+  if (isOpen.value) isOpen.value = false
+}
+
+// 窗口大小改变时关闭
+const handleResize = () => {
+  if (isOpen.value) isOpen.value = false
+}
+
+onMounted(() => {
+  document.addEventListener('click', handleClickOutside)
+  window.addEventListener('scroll', handleScroll, true) // true 捕获所有滚动
+  window.addEventListener('resize', handleResize)
+})
+
+onUnmounted(() => {
+  document.removeEventListener('click', handleClickOutside)
+  window.removeEventListener('scroll', handleScroll, true)
+  window.removeEventListener('resize', handleResize)
+})
+</script>
+
+<style scoped>
+/* 原地样式：只保留触发器 */
+.select-container {
+  position: relative;
+  width: 100%;
+  font-family: 'Inter', sans-serif;
+}
+
+.select-trigger {
+  background: rgba(255, 255, 255, 0.6);
+  border: 1px solid transparent;
+  border-radius: 12px;
+  padding: 12px 14px;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  transition: all 0.2s ease;
+  box-shadow: inset 0 1px 2px rgba(0,0,0,0.02);
+  user-select: none;
+  color: #111;
+}
+
+.select-trigger:hover {
+  background: #fff;
+  box-shadow: 0 4px 10px rgba(0,0,0,0.05);
+}
+
+.select-trigger.is-open {
+  background: #fff;
+  border-color: #111;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+}
+
+.selected-text { font-size: 0.9rem; font-weight: 600; color: #111; }
+.arrow-icon { font-size: 0.7rem; color: #666; transition: transform 0.3s; }
+.is-open .arrow-icon { transform: rotate(180deg); color: #000; }
+</style>
+
+<style>
+.teleported-options-panel {
+  position: fixed; /* 强制 Fixed 定位，基于屏幕 */
+  z-index: 99999 !important; /* 顶层层级 */
+
+  /* 强制纯白不透明背景 */
+  background: #FFFFFF !important;
+  border: 1px solid rgba(0,0,0,0.08);
+  border-radius: 12px;
+  padding: 6px;
+
+  /* 强阴影，立体感 */
+  box-shadow: 0 10px 40px -10px rgba(0,0,0,0.2), 0 0 0 1px rgba(0,0,0,0.02);
+
+  max-height: 300px;
+  overflow-y: auto;
+  font-family: 'Inter', sans-serif;
+}
+
+/* 选项样式 */
+.teleported-options-panel .option-item {
+  padding: 10px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 2px;
+  transition: background 0.1s;
+}
+
+.teleported-options-panel .option-item:hover {
+  background: #F4F4F5;
+}
+
+.teleported-options-panel .option-item.is-active {
+  background: #F4F4F5;
+}
+
+.teleported-options-panel .opt-info { display: flex; flex-direction: column; }
+.teleported-options-panel .opt-label { font-size: 0.9rem; color: #111; font-weight: 600; }
+.teleported-options-panel .opt-desc { font-size: 0.75rem; color: #666; margin-top: 2px; }
+.teleported-options-panel .check-mark { font-size: 0.9rem; color: #000; font-weight: bold; }
+
+/* 动画 */
+.dropdown-anim-enter-active,
+.dropdown-anim-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dropdown-anim-enter-from,
+.dropdown-anim-leave-to {
+  opacity: 0;
+  transform: translateY(-8px) scale(0.98);
+}
+</style>
+src\components\Sidebar.vue:
+
+src\components\StatusCard.vue:
+<template>
+  <div class="card card-medium panel">
+    <div class="card-header">
+      <h3>预估 Token</h3>
+    </div>
+    <div class="card-body center-content">
+      <div class="big-stat">{{ tokenCount.toLocaleString() }}</div>
+      <div class="sub-stat">Total Usage</div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+defineProps(['tokenCount'])
+</script>
+
+<style scoped>
+.card { padding: 24px; display: flex; flex-direction: column; }
+.card-medium { grid-column: span 1; grid-row: span 1; }
+.card-header { margin-bottom: 20px; }
+.card-header h3 { font-size: 0.95rem; font-weight: 600; color: var(--text-sub); text-transform: uppercase; letter-spacing: 0.05em; }
+.center-content { display: flex; flex-direction: column; justify-content: center; align-items: center; height: 100%; }
+.big-stat { font-size: 3rem; font-weight: 700; letter-spacing: -0.05em; color: var(--text-main); }
+.sub-stat { color: var(--text-sub); font-size: 0.9rem; }
+</style>
+src\components\TerminalLog.vue:
+<template>
+  <div class="terminal-content">
+
+    <div class="monitor-header">
+      <div class="monitor-left">
+        <span class="monitor-label">当前生成进度</span>
+        <div class="progress-track-thick">
+          <div class="progress-fill-thick" :style="{ width: progressPercent + '%' }"></div>
+        </div>
+      </div>
+      <div class="monitor-right">
+        <span class="big-percent">{{ progressPercent.toFixed(0) }}<small>%</small></span>
+      </div>
+    </div>
+
+    <div class="terminal-scroll" ref="logContainer">
+      <div v-if="logs.length === 0" class="log-line empty">
+         > 系统待机中，等待神经链接信号...
+      </div>
+
+      <div v-for="(log, index) in logs" :key="index" class="log-line">
+        <span class="ts">{{ log.time }}</span>
+        <span class="msg" :style="{ color: getLogColor(log.level) }">{{ log.msg }}</span>
+      </div>
+
+      <div v-if="store.isStreaming" class="log-line">
+        <span class="ts">...</span>
+        <span class="msg cursor-blink">_</span>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { ref, computed, watch, nextTick, onMounted } from 'vue'
+import { useProjectStore } from '@/stores/project'
+import { projectApi } from '@/api'
+
+const props = defineProps(['currentChapter', 'totalChapters'])
+const store = useProjectStore()
+const logContainer = ref(null)
+const progressPercent = ref(0)
+
+// 🔥 核心修改：直接从 Store 获取实时日志，不再轮询后端
+const logs = computed(() => store.realtimeLogs)
+
+const getLogColor = (level) => {
+  if (level === 'AI_THOUGHT') return '#D97706' // 橙色：思考
+  if (level === 'ERROR') return '#EF4444'     // 红色：错误
+  if (level === 'SUCCESS') return '#059669'   // 绿色：成功
+  return '#374151'                            // 深灰：普通日志
+}
+
+// 自动滚动到底部
+const scrollToBottom = () => {
+  nextTick(() => {
+    if (logContainer.value) {
+      logContainer.value.scrollTop = logContainer.value.scrollHeight
+    }
+  })
+}
+
+// 监听日志变化，自动滚动
+watch(logs, () => {
+  scrollToBottom()
+}, { deep: true })
+
+// 监听进度
+watch(() => props.currentChapter, (newVal) => {
+  const max = props.totalChapters || 20
+  progressPercent.value = Math.min((newVal / max) * 100, 100)
+}, { immediate: true })
+
+onMounted(() => {
+  scrollToBottom()
+})
+</script>
+
+<style scoped>
+.terminal-content {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    background: transparent;
+    padding: 24px;
+}
+
+/* 监控头部 */
+.monitor-header {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  margin-bottom: 24px;
+  padding-bottom: 24px;
+  border-bottom: 1px solid #F3F4F6;
+}
+
+.monitor-left {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.monitor-label {
+  font-size: 0.85rem;
+  color: #6B7280;
+  font-weight: 600;
+}
+
+/* 进度条轨道 */
+.progress-track-thick {
+  height: 12px;
+  background: #F3F4F6;
+  border-radius: 6px;
+  overflow: hidden;
+  width: 100%;
+}
+
+/* 进度填充 */
+.progress-fill-thick {
+  height: 100%;
+  background: #3B82F6; /* 科技蓝 */
+  border-radius: 6px;
+  transition: width 0.5s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.monitor-right {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 百分比数字 */
+.big-percent {
+  font-size: 2.5rem;
+  font-weight: 800;
+  color: #111;
+  line-height: 1;
+  font-family: 'Inter', sans-serif;
+  letter-spacing: -1px;
+}
+.big-percent small {
+  font-size: 1rem;
+  color: #9CA3AF;
+  font-weight: 600;
+  margin-left: 2px;
+}
+
+/* 日志滚动区域 */
+.terminal-scroll {
+    flex: 1;
+    overflow-y: auto;
+    font-family: 'Menlo', 'Monaco', monospace;
+    padding-right: 10px;
+}
+.terminal-scroll::-webkit-scrollbar { width: 4px; }
+.terminal-scroll::-webkit-scrollbar-thumb { background: #E5E7EB; border-radius: 4px; }
+
+.log-line {
+  font-size: 0.85rem;
+  margin-bottom: 10px;
+  line-height: 1.6;
+  display: flex;
+  gap: 12px;
+}
+.log-line.empty { color: #9CA3AF; font-style: italic; }
+
+.ts {
+  color: #6B7280;
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  padding-top: 2px;
+  font-family: 'Monaco', monospace;
+  font-weight: 500;
+}
+
+.msg { word-break: break-all; font-weight: 500; }
+
+.cursor-blink {
+  animation: blink 1s infinite;
+  font-weight: bold;
+  color: #2563EB;
+}
+
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+</style>
+src\components\Workstation.vue:
+<template>
+  <div class="dashboard-layout">
+
+    <div class="layout-main">
+      <div class="terminal-wrapper">
+        <div class="terminal-header">
+          <div class="traffic-lights">
+            <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+          </div>
+          <span class="title">TERMINAL://{{ store.projectName || '未连接' }}</span>
+        </div>
+        <div class="terminal-body">
+          <TerminalLog
+            :currentChapter="currentChapter"
+            :totalChapters="dynamicTotalChapters"
+          />
+        </div>
+      </div>
+    </div>
+
+    <div class="layout-sidebar">
+
+      <div class="glass-panel control-cluster">
+        <div class="cluster-header">
+           <div class="stat-block">
+             <span class="label">SESSION TOKENS</span>
+             <span class="value">{{ tokenCount.toLocaleString() }}</span>
+           </div>
+           <div class="live-tag"><span class="pulse"></span> 在线</div>
+        </div>
+        <div class="divider"></div>
+        <div class="cluster-actions">
+           <ControlPanel />
+        </div>
+      </div>
+
+      <div class="glass-panel intervention-card special-card">
+        <div class="card-header-gold">
+          <h3>⚡ 上帝模式 (God Mode)</h3>
+        </div>
+        <div class="input-area">
+          <textarea
+            v-model="instruction"
+            @keypress.enter.prevent="handleInstruction"
+            class="god-textarea"
+            placeholder="在此输入指令，强制干预剧情走向..."
+          ></textarea>
+          <div class="action-bar-god">
+             <span class="key-hint-gold">按 <b>Enter</b> 降下神谕</span>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { ref, onMounted, onUnmounted } from 'vue'
+import { useProjectStore } from '@/stores/project'
+import { projectApi } from '@/api'
+import TerminalLog from '@/components/TerminalLog.vue'
+import ControlPanel from '@/components/ControlPanel.vue'
+import { useDialogStore } from '@/stores/dialog'
+
+const store = useProjectStore()
+const dialog = useDialogStore()
+const instruction = ref('')
+const currentChapter = ref(0)
+const tokenCount = ref(0)
+
+// 🔥 新增：用于存储从后端获取的项目总章数
+const dynamicTotalChapters = ref(20)
+
+let stateTimer = null
+
+const handleInstruction = async () => {
+  if(!instruction.value.trim() || !store.projectId) return
+  const text = instruction.value.trim()
+  try {
+      await projectApi.generate(store.projectId, text)
+      instruction.value = ''
+      dialog.show("指令已发送至核心引擎: " + text, "神谕降临")
+  } catch(e) {
+    dialog.show("发送失败", "错误")
+  }
+}
+
+const fetchState = async () => {
+  if (!store.projectId) return
+  try {
+    const res = await projectApi.getState(store.projectId)
+    currentChapter.value = res.data.current_chapter
+    tokenCount.value = res.data.total_tokens
+
+    // 🔥 获取后端返回的 total_chapters
+    if (res.data.total_chapters) {
+        dynamicTotalChapters.value = res.data.total_chapters
+    }
+  } catch (e) { }
+}
+
+onMounted(() => {
+  fetchState()
+  stateTimer = setInterval(fetchState, 5000)
+})
+
+onUnmounted(() => clearInterval(stateTimer))
+</script>
+
+<style scoped>
+/* 🔥 核心修复：改回 Row 布局 */
+.dashboard-layout {
+  display: flex;
+  flex-direction: row; /* 左右排列 */
+  height: 100%;
+  gap: 24px;
+  padding: 24px;
+  box-sizing: border-box;
+  background: #fff; /* 或者透明，取决于你想要的效果 */
+}
+
+/* 左侧：自适应宽度 */
+.layout-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 终端容器 */
+.terminal-wrapper {
+  flex: 1;
+  background: #FFFFFF;
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 10px 40px rgba(0,0,0,0.05);
+  border: 1px solid rgba(0,0,0,0.06);
+  overflow: hidden;
+}
+
+.terminal-header { height: 48px; background: #F9FAFB; display: flex; align-items: center; padding: 0 24px; border-bottom: 1px solid #F3F4F6; }
+.traffic-lights { display: flex; gap: 8px; margin-right: 16px; }
+.dot { width: 10px; height: 10px; border-radius: 50%; }
+.red { background: #FF5F57; } .yellow { background: #FEBC2E; } .green { background: #28C840; }
+.title { color: #374151; font-family: 'Menlo', monospace; font-size: 0.85rem; font-weight: 600; }
+.terminal-body { flex: 1; padding: 0; overflow: hidden; position: relative; }
+
+/* 右侧：固定宽度侧边栏 */
+.layout-sidebar {
+  width: 360px; /* 固定宽度，防止太扁 */
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+/* 普通玻璃卡片 */
+.glass-panel {
+  background: #fff; /* 简化背景，不再用玻璃拟态，因为现在背景是白的 */
+  border: 1px solid #e5e7eb;
+  border-radius: 16px;
+  display: flex; flex-direction: column;
+  box-shadow: 0 4px 6px rgba(0,0,0,0.02);
+}
+
+.control-cluster { padding: 0; }
+.cluster-header { padding: 24px; display: flex; justify-content: space-between; align-items: flex-start; }
+.stat-block { display: flex; flex-direction: column; }
+.stat-block .label { font-size: 0.7rem; color: #666; font-weight: 700; letter-spacing: 0.05em; margin-bottom: 6px; }
+.stat-block .value { font-size: 2rem; font-weight: 800; color: #111; line-height: 1; }
+.live-tag { display: flex; align-items: center; gap: 6px; font-size: 0.7rem; font-weight: 700; color: #059669; background: rgba(16, 185, 129, 0.1); padding: 4px 10px; border-radius: 20px; height: 24px; }
+.pulse { width: 6px; height: 6px; background: #10B981; border-radius: 50%; box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.3); }
+.divider { height: 1px; background: rgba(0,0,0,0.05); width: 100%; }
+.cluster-actions { padding: 20px; }
+:deep(.card) { padding: 0 !important; box-shadow: none !important; border: none !important; background: transparent !important; }
+
+/* 上帝模式卡片 */
+.special-card {
+  flex: 1;
+  overflow: hidden;
+  background: linear-gradient(135deg, #fff 0%, #fffbeb 100%);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  box-shadow: 0 10px 30px rgba(245, 158, 11, 0.05);
+}
+
+.card-header-gold {
+  padding: 16px 20px;
+  background: rgba(254, 243, 199, 0.4);
+  border-bottom: 1px solid rgba(245, 158, 11, 0.1);
+}
+.card-header-gold h3 {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #B45309;
+  text-transform: uppercase;
+  margin: 0;
+  display: flex; align-items: center; gap: 8px;
+}
+
+.input-area { flex: 1; display: flex; flex-direction: column; padding: 16px; }
+
+.god-textarea {
+  flex: 1; width: 100%;
+  background: #FFF;
+  border: 1px solid rgba(245, 158, 11, 0.2);
+  border-radius: 12px;
+  padding: 16px; resize: none; outline: none;
+  font-size: 0.95rem; line-height: 1.6; color: #4B5563;
+  transition: all 0.2s;
+  box-shadow: inset 0 2px 4px rgba(0,0,0,0.01);
+}
+.god-textarea:focus {
+  background: #FFF;
+  border-color: rgba(245, 158, 11, 0.5);
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.1);
+  color: #111;
+}
+
+.action-bar-god { margin-top: 12px; text-align: right; }
+.key-hint-gold {
+  font-size: 0.75rem;
+  color: #92400E;
+  background: rgba(245, 158, 11, 0.1);
+  padding: 4px 10px; border-radius: 6px;
+  font-weight: 600;
+}
+</style>
+src\router\index.js:
+import { createRouter, createWebHistory } from 'vue-router'
+import Dashboard from '../views/Dashboard.vue'
+import HomeView from '../views/HomeView.vue'
+import LoginView from '../views/Login.vue'
+import Settings from '../views/Settings.vue'
+import Wiki from '../views/Wiki.vue'
+import StyleLibrary from '../views/StyleLibrary.vue' // 🔥 引入新页面
+
+const router = createRouter({
+  history: createWebHistory(import.meta.env.BASE_URL),
+  routes: [
+    {
+      path: '/',
+      name: 'dashboard',
+      component: Dashboard,
+      meta: { title: '工作台' }
+    },
+    {
+      path: '/settings',
+      name: 'settings',
+      component: Settings,
+      meta: { title: '系统设置' }
+    },
+    // 🔥 新增：样章库路由
+    {
+      path: '/styles',
+      name: 'styles',
+      component: StyleLibrary,
+      meta: { title: '样章库' }
+    },
+    {
+      path: '/wiki',
+      name: 'wiki',
+      component: Wiki,
+      meta: { title: '设定集' }
+    },
+    {
+      path: '/project/:id',
+      name: 'project-detail',
+      component: HomeView,
+      meta: { layout: 'blank', title: '创作空间' }
+    },
+    {
+      path: '/login',
+      name: 'login',
+      component: LoginView,
+      meta: { layout: 'blank', title: '登录' }
+    }
+  ]
+})
+
+router.beforeEach((to, from, next) => {
+  const token = localStorage.getItem('trinity_auth_token')
+  if (to.name !== 'login' && !token) {
+    next({ name: 'login' })
+  } else {
+    next()
+  }
+})
+
+export default router
+src\stores\auth.js:
+// src/stores/auth.js
+import { defineStore } from 'pinia'
+import { ref } from 'vue'
+import { authApi } from '@/api'
+import router from '@/router'
+
+export const useAuthStore = defineStore('auth', () => {
+  const token = ref(localStorage.getItem('trinity_auth_token') || '')
+  // 从本地读取之前存的用户信息（如果有）
+  const savedUser = localStorage.getItem('trinity_user_info')
+
+  // 防止 JSON 解析报错，加个简单的容错
+  let parsedUser = null
+  try {
+    parsedUser = savedUser ? JSON.parse(savedUser) : null
+  } catch (e) {
+    parsedUser = null
+  }
+
+  const user = ref(parsedUser)
+
+  const isAuthenticated = () => !!token.value
+
+  async function login(username, password) {
+    const res = await authApi.login(username, password)
+
+    const accessToken = res.data.access_token
+    const userInfo = res.data.user_info
+
+    // 存状态
+    token.value = accessToken
+    user.value = userInfo
+
+    // 存本地
+    localStorage.setItem('trinity_auth_token', accessToken)
+    localStorage.setItem('trinity_user_info', JSON.stringify(userInfo))
+
+    router.push('/')
+  }
+
+  async function register(data) {
+    const res = await authApi.register(data)
+
+    const accessToken = res.data.access_token
+    const userInfo = res.data.user_info
+
+    token.value = accessToken
+    user.value = userInfo
+
+    localStorage.setItem('trinity_auth_token', accessToken)
+    localStorage.setItem('trinity_user_info', JSON.stringify(userInfo))
+
+    router.push('/')
+  }
+
+  function logout() {
+    token.value = ''
+    user.value = null
+
+    localStorage.removeItem('trinity_auth_token')
+    localStorage.removeItem('trinity_user_info')
+
+    router.push('/login')
+  }
+
+  // 🔥🔥🔥 核心修复：补上这个缺失的方法！
+  // 它的作用是：前端改了头像后，不刷新页面就能直接看到变化
+  function updateUser(newInfo) {
+    // 合并旧信息和新信息 (比如只改了 avatar，nickname 保持不变)
+    user.value = { ...user.value, ...newInfo }
+    // 同步保存到 LocalStorage，防止刷新后还原
+    localStorage.setItem('trinity_user_info', JSON.stringify(user.value))
+  }
+
+  return {
+    token,
+    user,
+    isAuthenticated,
+    login,
+    register,
+    logout,
+    updateUser // 🔥 别忘了导出它
+  }
+})
+src\stores\dialog.js:
+import { defineStore } from 'pinia'
+import { ref } from 'vue'
+
+export const useDialogStore = defineStore('dialog', () => {
+  const isVisible = ref(false)
+  const type = ref('alert') // 'alert' | 'confirm'
+  const title = ref('')
+  const message = ref('')
+
+  // 用于存储 Promise 的 resolve，以便等待用户点击
+  let resolvePromise = null
+
+  // 1. 简单提示框 (替代 alert)
+  function show(msg, ttl = 'System Notification') {
+    type.value = 'alert'
+    message.value = msg
+    title.value = ttl
+    isVisible.value = true
+
+    return new Promise((resolve) => {
+      resolvePromise = resolve
+    })
+  }
+
+  // 2. 确认框 (替代 confirm)
+  function confirm(msg, ttl = 'Action Confirmation') {
+    type.value = 'confirm'
+    message.value = msg
+    title.value = ttl
+    isVisible.value = true
+
+    return new Promise((resolve) => {
+      resolvePromise = resolve
+    })
+  }
+
+  // 用户点击按钮
+  function handleAction(result) {
+    isVisible.value = false
+    if (resolvePromise) {
+      resolvePromise(result) // true or false
+      resolvePromise = null
+    }
+  }
+
+  return {
+    isVisible,
+    type,
+    title,
+    message,
+    show,
+    confirm,
+    handleAction
+  }
+})
+src\stores\project.js:
+import { defineStore } from 'pinia'
+import { ref } from 'vue'
+
+export const useProjectStore = defineStore('project', () => {
+  const projectId = ref(localStorage.getItem('trinity_project_id') || null)
+  const projectName = ref(localStorage.getItem('trinity_project_name') || '未命名项目')
+  const isMinimalMode = ref(localStorage.getItem('trinity_theme_mode') === 'minimal')
+
+  // 🔥 新增：实时日志列表 & 流式内容缓存
+  const realtimeLogs = ref([])
+  const streamContent = ref('') // 正在生成的这一段文字
+  const isStreaming = ref(false)
+  const needRefresh = ref(0) // 用于通知组件刷新的信号
+
+  const defaultSettings = {
+    architect_model_id: null,
+    writer_model_id: null,
+    temperature: 0.8,
+    contextWindow: 10,
+    targetWordCount: 2000,
+    totalChapters: 20,
+    narrativeView: 'third',
+    autoSave: true
+  }
+
+  const savedSettings = JSON.parse(localStorage.getItem('trinity_ai_settings') || '{}')
+  const aiSettings = ref({ ...defaultSettings, ...savedSettings })
+
+  if (isMinimalMode.value) {
+    document.body.classList.add('minimal-mode')
+  }
+
+  function setProject(id, name) {
+    projectId.value = id
+    projectName.value = name
+    localStorage.setItem('trinity_project_id', id)
+    localStorage.setItem('trinity_project_name', name)
+
+    // 切换项目时清空日志
+    realtimeLogs.value = []
+    streamContent.value = ''
+  }
+
+  function toggleTheme() {
+    isMinimalMode.value = !isMinimalMode.value
+    if (isMinimalMode.value) {
+      document.body.classList.add('minimal-mode')
+      localStorage.setItem('trinity_theme_mode', 'minimal')
+    } else {
+      document.body.classList.remove('minimal-mode')
+      localStorage.setItem('trinity_theme_mode', 'dream')
+    }
+  }
+
+  function updateSettings(newSettings) {
+    aiSettings.value = { ...aiSettings.value, ...newSettings }
+    localStorage.setItem('trinity_ai_settings', JSON.stringify(aiSettings.value))
+  }
+
+  function resetProject() {
+    projectId.value = null
+    projectName.value = null
+    realtimeLogs.value = []
+    localStorage.removeItem('trinity_project_id')
+    localStorage.removeItem('trinity_project_name')
+  }
+
+  // 🔥 新增 Actions
+  function addLog(log) {
+    realtimeLogs.value.push(log)
+    // 限制长度，防止前端卡顿
+    if (realtimeLogs.value.length > 200) {
+        realtimeLogs.value.shift()
+    }
+  }
+
+  function appendStreamContent(chunk) {
+    streamContent.value += chunk
+  }
+
+  function setStreamingStatus(status) {
+    isStreaming.value = status
+    if (!status) streamContent.value = '' // 结束后清空暂存区
+  }
+
+  function refreshChapters() {
+      needRefresh.value++
+  }
+
+  return {
+    projectId,
+    projectName,
+    isMinimalMode,
+    aiSettings,
+    realtimeLogs,   // 导出
+    streamContent,  // 导出
+    isStreaming,    // 导出
+    needRefresh,    // 导出
+    setProject,
+    toggleTheme,
+    updateSettings,
+    resetProject,
+    addLog,
+    appendStreamContent,
+    setStreamingStatus,
+    refreshChapters
+  }
+})
+src\views\Dashboard.vue:
+<template>
+  <div class="dashboard-container">
+
+    <div class="header">
+      <div class="brand">
+        <h1>TrinityAI <span>Writer</span></h1>
+        <p class="subtitle">您的灵感书架</p>
+      </div>
+    </div>
+
+    <div class="main-content">
+      <div v-if="loading" class="loading-state">
+        <div class="spinner"></div>
+        <p>正在整理书架...</p>
+      </div>
+
+      <div v-else class="project-grid">
+
+        <div class="project-card create-card" @click="openCreateModal">
+          <div class="plus-icon">+</div>
+          <h3>新建作品</h3>
+          <p>开启一个新的世界</p>
+        </div>
+
+        <div
+          v-for="project in projects"
+          :key="project.id"
+          class="project-card book-card"
+          @click="openProject(project.id)"
+        >
+          <div class="delete-layer">
+            <button class="btn-delete" @click.stop="handleDelete(project.id, project.name)" title="删除此书">
+              🗑️
+            </button>
+          </div>
+
+          <div class="card-cover">
+            <div class="book-spine"></div>
+            <div class="cover-content">
+              <h3 :title="project.name">{{ project.name }}</h3>
+
+              <div class="tags-wrapper">
+                 <span v-for="(tag, idx) in getTags(project.keywords)" :key="idx" class="book-tag">
+                   {{ tag }}
+                 </span>
+                 <span v-if="!project.keywords" class="no-tag">无标签</span>
+              </div>
+
+              <span class="date">{{ formatDate(project.created_at) }}</span>
+            </div>
+          </div>
+          <div class="card-footer">
+            <span class="status-dot"></span> 连载中
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <div v-if="showCreateModal" class="modal-mask">
+      <div class="modal-box">
+        <h3>✨ 新建项目</h3>
+        <div class="form-item">
+          <label>项目名称</label>
+          <input v-model="form.name" placeholder="例如：赛博朋克2077前传" class="modal-input">
+        </div>
+
+        <div class="form-item">
+          <div class="label-row">
+            <label>核心关键词 (按回车添加)</label>
+            <span class="limit-tip" :class="{full: tags.length >= 5}">{{ tags.length }}/5</span>
+          </div>
+          <div class="tag-input-container" :class="{ focused: isInputFocused }" @click="focusTagInput">
+            <span v-for="(tag, index) in tags" :key="index" class="input-tag">
+              {{ tag }}
+              <i class="close-icon" @click.stop="removeTag(index)">×</i>
+            </span>
+            <input
+              v-if="tags.length < 5"
+              ref="tagInputRef"
+              v-model="currentTag"
+              class="tag-inner-input"
+              placeholder="输入关键词..."
+              @keydown.enter.prevent="addTag"
+              @keydown.delete="handleBackspace"
+              @focus="isInputFocused = true"
+              @blur="isInputFocused = false"
+            >
+          </div>
+        </div>
+
+        <div class="form-item">
+          <label>预计总章数</label>
+          <div class="input-suffix">
+            <input type="number" v-model="form.total_chapters" class="modal-input">
+            <span class="suffix">章</span>
+          </div>
+          <div class="tip-text">这决定了进度条的计算方式。</div>
+        </div>
+
+        <div class="form-item">
+          <div class="label-row">
+            <label>文风参考 (可选)</label>
+            <span class="link-btn" @click="showStyleModal = true">+ 投喂新样章</span>
+          </div>
+          <select v-model="form.style_ref_id" class="modal-input input-clean">
+            <option :value="null">不使用参考 (AI 自由发挥)</option>
+            <option v-for="s in styleRefs" :key="s.id" :value="s.id">{{ s.name }} ({{ formatDate(s.created_at) }})</option>
+          </select>
+          <div class="tip-text">投喂一段你喜欢的文字，AI 将模仿其语感。</div>
+        </div>
+
+        <div class="form-item">
+          <label>文风描述补充</label>
+          <textarea v-model="form.style_desc" placeholder="例如：冷硬派侦探小说风格，注重环境描写，多用短句..." rows="2" class="modal-input"></textarea>
+        </div>
+
+        <div class="modal-actions">
+          <button @click="showCreateModal = false" class="btn-cancel">取消</button>
+          <button @click="handleCreate" class="btn-confirm" :disabled="creating">
+            {{ creating ? '初始化中...' : '立即创建' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showStyleModal" class="modal-mask" style="z-index: 10001;">
+      <div class="modal-box" style="width: 500px;">
+        <h3>📜 投喂样章</h3>
+        <div class="form-item">
+          <label>样章名称</label>
+          <input v-model="styleForm.name" placeholder="例如：我的旧作第一章" class="modal-input">
+        </div>
+        <div class="form-item">
+          <label>正文内容 (建议 500 字以上)</label>
+          <textarea v-model="styleForm.content" placeholder="粘贴一段文字在这里..." rows="8" class="modal-input"></textarea>
+        </div>
+        <div class="modal-actions">
+          <button @click="showStyleModal = false" class="btn-cancel">取消</button>
+          <button @click="handleAddStyle" class="btn-confirm">保存并使用</button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</template>
+
+<script setup>
+import { ref, onMounted, nextTick } from 'vue'
+import { useRouter } from 'vue-router'
+import { projectApi, styleRefApi } from '@/api'
+import { useProjectStore } from '@/stores/project'
+import { useDialogStore } from '@/stores/dialog'
+
+const router = useRouter()
+const store = useProjectStore()
+const dialog = useDialogStore()
+
+const projects = ref([])
+const styleRefs = ref([])
+const loading = ref(true)
+const showCreateModal = ref(false)
+const showStyleModal = ref(false)
+const creating = ref(false)
+
+// 表单数据
+// 🔥 初始化时 total_chapters 使用 store 中的全局配置，或者默认 20
+const form = ref({
+    name: '',
+    style_desc: '',
+    style_ref_id: null,
+    total_chapters: store.aiSettings.totalChapters || 20
+})
+const styleForm = ref({ name: '', content: '' })
+
+// 标签输入逻辑
+const tags = ref([])
+const currentTag = ref('')
+const isInputFocused = ref(false)
+const tagInputRef = ref(null)
+
+const focusTagInput = () => { if (tagInputRef.value) tagInputRef.value.focus() }
+const addTag = () => {
+  const val = currentTag.value.trim()
+  if (!val) return
+  if (tags.value.length >= 5) return
+  if (!tags.value.includes(val)) tags.value.push(val)
+  currentTag.value = ''
+}
+const removeTag = (index) => tags.value.splice(index, 1)
+const handleBackspace = () => { if (currentTag.value === '' && tags.value.length > 0) tags.value.pop() }
+
+// 打开新建窗口
+const openCreateModal = async () => {
+  // 每次打开都重置表单
+  form.value = {
+      name: '',
+      style_desc: '',
+      style_ref_id: null,
+      total_chapters: store.aiSettings.totalChapters || 20
+  }
+  tags.value = []
+  currentTag.value = ''
+
+  try {
+    const res = await styleRefApi.list()
+    styleRefs.value = res.data
+  } catch(e) {}
+
+  showCreateModal.value = true
+  nextTick(() => {
+  })
+}
+
+const handleAddStyle = async () => {
+  if(!styleForm.value.name || styleForm.value.content.length < 50) {
+    return dialog.show("请填写名称并输入足够的内容(>50字)", "提示")
+  }
+  try {
+    const res = await styleRefApi.add(styleForm.value)
+    const listRes = await styleRefApi.list()
+    styleRefs.value = listRes.data
+    form.value.style_ref_id = res.data.id
+
+    showStyleModal.value = false
+    styleForm.value = { name: '', content: '' }
+    dialog.show("样章已添加", "Success")
+  } catch(e) {
+    dialog.show("添加失败: " + (e.response?.data?.detail || e.message), "Error")
+  }
+}
+
+// 获取项目列表
+const fetchProjects = async () => {
+  loading.value = true
+  try {
+    const res = await projectApi.list()
+    projects.value = res.data.map(p => ({
+        ...p,
+        keywords: p.keywords || ''
+    }))
+  } catch (e) {
+    console.error(e)
+  } finally {
+    loading.value = false
+  }
+}
+
+const openProject = (id) => {
+  store.setProject(id, projects.value.find(p => p.id === id)?.name || '未命名')
+  router.push(`/project/${id}`)
+}
+
+const handleCreate = async () => {
+  if (currentTag.value.trim()) addTag()
+
+  if (!form.value.name || tags.value.length === 0) {
+    return dialog.show("请填写项目名称并至少添加一个关键词", "提示")
+  }
+
+  creating.value = true
+  try {
+    const viewMode = store.aiSettings.narrativeView || 'third'
+    const keywordsStr = tags.value.join(',')
+
+    const payload = {
+      name: form.value.name,
+      keywords: keywordsStr,
+      style_desc: form.value.style_desc,
+      target_word_count: store.aiSettings.targetWordCount,
+      architect_model_id: store.aiSettings.architect_model_id,
+      writer_model_id: store.aiSettings.writer_model_id,
+      narrative_view: viewMode,
+      style_ref_id: form.value.style_ref_id,
+      total_chapters: form.value.total_chapters // 🔥 传递给后端
+    }
+
+    const res = await projectApi.create(payload)
+    showCreateModal.value = false
+
+    await dialog.show("项目创建成功！正在跳转...", "Success")
+    openProject(res.data.project_id)
+  } catch (e) {
+    dialog.show("创建失败: " + (e.response?.data?.detail || e.message), "Error")
+  } finally {
+    creating.value = false
+  }
+}
+
+const handleDelete = async (id, name) => {
+  const confirmMsg = `⚠️ 警告：确定要删除书籍《${name}》吗？\n\n此操作将永久删除该书的所有章节、设定、日志和历史记录，且无法找回！`
+
+  const isConfirmed = await dialog.confirm(confirmMsg, "删除确认")
+  if (isConfirmed) {
+    try {
+      await projectApi.delete(id)
+      dialog.show("删除成功", "Success")
+      await fetchProjects()
+    } catch(e) {
+      dialog.show("删除失败: " + (e.response?.data?.detail || e.message), "Error")
+    }
+  }
+}
+
+const formatDate = (str) => {
+  if(!str) return ''
+  return new Date(str).toLocaleDateString()
+}
+
+const getTags = (keywords) => {
+  if (!keywords || typeof keywords !== 'string') return []
+  return keywords.split(/[,，、\s]+/)
+    .filter(k => k && k.trim().length > 0)
+    .slice(0, 3)
+}
+
+onMounted(() => {
+  fetchProjects()
+})
+</script>
+
+<style scoped>
+/* 容器适配 App Shell */
+.dashboard-container { height: 100%; background: transparent; padding: 20px; overflow-y: auto; font-family: 'Inter', sans-serif; display: flex; flex-direction: column; }
+.header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 30px; flex-shrink: 0; }
+.brand h1 { font-size: 2rem; margin: 0; color: #111; letter-spacing: -1px; }
+.brand h1 span { color: #2563EB; }
+.subtitle { color: #666; margin: 4px 0 0 0; font-size: 0.9rem; }
+.project-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 24px; padding-bottom: 40px; }
+.project-card { background: rgba(255, 255, 255, 0.8); backdrop-filter: blur(12px); border-radius: 16px; height: 180px; cursor: pointer; transition: all 0.3s ease; position: relative; overflow: hidden; box-shadow: 0 4px 6px rgba(0,0,0,0.02); border: 1px solid rgba(255, 255, 255, 0.6); display: flex; flex-direction: column; }
+.project-card:hover { transform: translateY(-5px); box-shadow: 0 12px 24px rgba(0,0,0,0.08); background: rgba(255, 255, 255, 0.95); }
+.delete-layer { position: absolute; top: 10px; right: 10px; opacity: 0; transition: opacity 0.2s; z-index: 10; }
+.project-card:hover .delete-layer { opacity: 1; }
+.btn-delete { width: 32px; height: 32px; border-radius: 50%; background: #FEF2F2; border: 1px solid #FECACA; color: #EF4444; font-size: 0.9rem; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: all 0.2s; }
+.btn-delete:hover { background: #EF4444; color: #fff; border-color: #EF4444; transform: scale(1.1); }
+.create-card { align-items: center; justify-content: center; border: 2px dashed #cbd5e1; background: rgba(255, 255, 255, 0.4); color: #64748b; }
+.create-card:hover { border-color: #2563EB; color: #2563EB; background: rgba(37,99,235,0.05); }
+.plus-icon { font-size: 2.5rem; font-weight: 300; margin-bottom: 10px; }
+.book-card { justify-content: space-between; }
+.card-cover { padding: 20px; flex: 1; position: relative; display: flex; flex-direction: column; }
+.book-spine { position: absolute; left: 0; top: 0; bottom: 0; width: 6px; background: #2563EB; }
+.cover-content { display: flex; flex-direction: column; height: 100%; }
+.cover-content h3 { margin: 0 0 8px 0; font-size: 1.1rem; color: #1e293b; line-height: 1.4; font-weight: 700; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tags-wrapper { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; height: 24px; overflow: hidden; }
+.book-tag { font-size: 0.7rem; background: #EFF6FF; color: #2563EB; padding: 2px 8px; border-radius: 10px; white-space: nowrap; font-weight: 500; border: 1px solid #DBEAFE; }
+.no-tag { font-size: 0.7rem; color: #9CA3AF; font-style: italic; }
+.date { font-size: 0.75rem; color: #94a3b8; margin-top: auto; }
+.card-footer { padding: 10px 20px; border-top: 1px solid rgba(0,0,0,0.05); font-size: 0.75rem; color: #64748b; display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,0.3); }
+.status-dot { width: 6px; height: 6px; background: #10b981; border-radius: 50%; }
+.loading-state { text-align: center; padding-top: 100px; color: #94a3b8; }
+.spinner { width: 30px; height: 30px; border: 3px solid #eee; border-top-color: #2563EB; border-radius: 50%; margin: 0 auto 20px; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.modal-mask { position: fixed; inset: 0; background: rgba(0,0,0,0.3); display: flex; align-items: center; justify-content: center; z-index: 999; backdrop-filter: blur(4px); }
+.modal-box { background: #fff; padding: 32px; border-radius: 20px; width: 480px; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.25); display: flex; flex-direction: column; gap: 16px; }
+.modal-box h3 { margin-top: 0; font-size: 1.5rem; margin-bottom: 8px; color: #111; }
+.form-item { margin-bottom: 0; }
+.form-item label { display: block; margin-bottom: 8px; font-weight: 500; font-size: 0.9rem; color: #374151; }
+.modal-input { width: 100%; padding: 12px; border: 1px solid #e5e7eb; border-radius: 8px; outline: none; transition: border-color 0.2s; font-size: 1rem; }
+.modal-input:focus { border-color: #2563EB; background: #fff; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 12px; margin-top: 16px; }
+.btn-confirm { background: #2563EB; color: white; border: none; padding: 10px 24px; border-radius: 8px; font-weight: 500; cursor: pointer; transition: opacity 0.2s; }
+.btn-confirm:disabled { opacity: 0.6; cursor: not-allowed; }
+.btn-cancel { background: #f3f4f6; color: #374151; border: none; padding: 10px 24px; border-radius: 8px; font-weight: 500; cursor: pointer; }
+.btn-cancel:hover { background: #e5e7eb; }
+.label-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.limit-tip { font-size: 0.75rem; color: #9CA3AF; }
+.limit-tip.full { color: #EF4444; }
+.tag-input-container { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; border: 1px solid #e5e7eb; border-radius: 8px; background: #F9FAFB; min-height: 46px; transition: all 0.2s; cursor: text; }
+.tag-input-container.focused { background: #fff; border-color: #2563EB; box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.1); }
+.input-tag { display: flex; align-items: center; background: #E0E7FF; color: #3730A3; padding: 4px 8px; border-radius: 6px; font-size: 0.85rem; font-weight: 500; animation: popIn 0.2s ease; }
+.close-icon { margin-left: 6px; cursor: pointer; font-style: normal; opacity: 0.6; font-size: 1rem; line-height: 1; }
+.close-icon:hover { opacity: 1; color: #111; }
+.tag-inner-input { border: none; outline: none; background: transparent; flex: 1; min-width: 80px; font-size: 0.95rem; color: #111; padding: 4px 0; }
+.tip-text { font-size: 0.75rem; color: #9CA3AF; margin-top: 6px; }
+.link-btn { font-size: 0.8rem; color: #2563EB; cursor: pointer; text-decoration: underline; }
+.input-suffix { position: relative; display: flex; align-items: center; }
+.input-suffix input { padding-right: 40px; }
+.input-suffix .suffix { position: absolute; right: 12px; font-size: 0.8rem; color: #999; pointer-events: none; }
+@keyframes popIn { from { transform: scale(0.8); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+</style>
+src\views\HomeView.vue:
+<template>
+  <div class="app-container">
+
+    <header class="top-nav">
+      <div class="nav-left">
+        <button class="btn-back" @click="goBack">
+          <span class="icon">🔙</span> 书架
+        </button>
+        <span class="divider">/</span>
+        <h1 class="project-title">{{ store.projectName || '加载中...' }}</h1>
+      </div>
+
+      <div class="nav-tabs">
+        <button
+          class="tab-btn"
+          :class="{ active: currentTab === 'write' }"
+          @click="currentTab = 'write'"
+        >
+          <span class="tab-icon">✍️</span> 创作
+        </button>
+        <button
+          class="tab-btn"
+          :class="{ active: currentTab === 'console' }"
+          @click="currentTab = 'console'"
+        >
+          <span class="tab-icon">🕹️</span> 工作台
+        </button>
+        <button
+          class="tab-btn"
+          :class="{ active: currentTab === 'wiki' }"
+          @click="currentTab = 'wiki'"
+        >
+          <span class="tab-icon">📖</span> 设定
+        </button>
+      </div>
+
+      <div class="nav-right">
+        <div class="status-indicator" :class="{ online: isConnected, offline: !isConnected }">
+          {{ isConnected ? 'System Online' : 'Connecting...' }}
+        </div>
+      </div>
+    </header>
+
+    <main class="main-body">
+      <transition name="fade-slide" mode="out-in">
+        <div v-if="currentTab === 'write'" class="view-container" key="write">
+          <Editor />
+        </div>
+        <div v-else-if="currentTab === 'wiki'" class="view-container" key="wiki">
+          <WikiPanel />
+        </div>
+        <div v-else-if="currentTab === 'console'" class="view-container" key="console">
+          <Workstation />
+        </div>
+      </transition>
+    </main>
+
+  </div>
+</template>
+
+<script setup>
+import { ref, onMounted, onUnmounted, watch } from 'vue'
+import { useRouter, useRoute } from 'vue-router'
+import { useProjectStore } from '@/stores/project'
+import { projectApi } from '@/api'
+
+import Workstation from '@/components/Workstation.vue'
+import Editor from '@/components/Editor.vue'
+import WikiPanel from '@/views/Wiki.vue'
+
+const router = useRouter()
+const route = useRoute()
+const store = useProjectStore()
+
+const currentTab = ref('console')
+const isConnected = ref(false)
+let eventSource = null
+
+const goBack = () => {
+  router.push('/')
+}
+
+// 🔥 核心：建立 SSE 连接
+const setupSSE = (projectId) => {
+  if (eventSource) eventSource.close()
+
+  // 连接到后端 SSE 接口
+  eventSource = new EventSource(`http://127.0.0.1:8000/project/${projectId}/connect`)
+
+  eventSource.onopen = () => {
+    console.log("SSE Connected")
+    isConnected.value = true
+  }
+
+  eventSource.onerror = () => {
+    console.log("SSE Error, retrying...")
+    isConnected.value = false
+  }
+
+  // 1. 监听日志事件
+  eventSource.addEventListener("log", (e) => {
+    const data = JSON.parse(e.data)
+    // 把日志存入 store (我们需要在 store 里加个 action)
+    store.addLog(data)
+  })
+
+  // 2. 监听流式正文片段
+  eventSource.addEventListener("stream_chunk", (e) => {
+    const data = JSON.parse(e.data)
+    store.appendStreamContent(data.chunk)
+  })
+
+  // 3. 监听开始/结束
+  eventSource.addEventListener("stream_start", (e) => {
+    store.setStreamingStatus(true)
+  })
+
+  eventSource.addEventListener("stream_end", (e) => {
+    store.setStreamingStatus(false)
+    // 结束后刷新一下章节列表
+    store.refreshChapters()
+  })
+}
+
+const initProject = async () => {
+  const id = route.params.id
+  if (id) {
+    store.setProject(id, store.projectName || '加载中...')
+    setupSSE(id) // 启动连接
+
+    try {
+      const res = await projectApi.getDetails(id)
+      store.setProject(id, res.data.name)
+    } catch (e) {
+      console.error("加载项目失败", e)
+      store.setProject(id, '项目加载失败')
+    }
+  } else {
+    router.push('/')
+  }
+}
+
+onMounted(() => {
+  initProject()
+})
+
+onUnmounted(() => {
+  if (eventSource) eventSource.close()
+})
+
+watch(() => route.params.id, (newId) => {
+  if(newId) initProject()
+})
+</script>
+
+<style scoped>
+.app-container {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background-color: #f3f4f6;
+  overflow: hidden;
+}
+
+.top-nav {
+  height: 64px;
+  background: #fff;
+  border-bottom: 1px solid #e5e7eb;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 24px;
+  box-shadow: 0 2px 10px rgba(0,0,0,0.03);
+  z-index: 10;
+  flex-shrink: 0;
+}
+
+.nav-left { display: flex; align-items: center; gap: 16px; min-width: 200px; }
+
+.btn-back {
+  background: #f3f4f6;
+  border: 1px solid transparent;
+  padding: 8px 16px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #374151;
+  transition: all 0.2s;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.btn-back:hover { background: #e5e7eb; border-color: #d1d5db; color: #000; }
+.btn-back .icon { font-size: 1rem; }
+
+.divider { color: #d1d5db; font-size: 1.2rem; font-weight: 300; }
+.project-title { font-size: 1.1rem; margin: 0; font-weight: 700; color: #111; letter-spacing: -0.5px; }
+
+.nav-tabs {
+  display: flex;
+  background: #f3f4f6;
+  padding: 4px;
+  border-radius: 12px;
+  gap: 4px;
+}
+
+.tab-btn {
+  background: transparent;
+  border: none;
+  padding: 8px 24px;
+  border-radius: 8px;
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: #6b7280;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tab-btn:hover { color: #374151; background: rgba(0,0,0,0.03); }
+
+.tab-btn.active {
+  background: #fff;
+  color: #000;
+  font-weight: 600;
+  box-shadow: 0 2px 5px rgba(0,0,0,0.05);
+}
+
+.tab-icon { font-size: 1.1rem; }
+
+.nav-right { min-width: 200px; display: flex; justify-content: flex-end; }
+
+/* 状态指示器样式 */
+.status-indicator {
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 4px 10px; border-radius: 20px;
+  display: flex; align-items: center; gap: 6px;
+  transition: all 0.3s;
+}
+.status-indicator.online {
+  color: #10b981;
+  background: rgba(16, 185, 129, 0.1);
+}
+.status-indicator.online::before {
+  content: ''; display: block; width: 6px; height: 6px; background: #10b981; border-radius: 50%;
+  box-shadow: 0 0 0 2px rgba(16,185,129,0.2);
+}
+
+.status-indicator.offline {
+  color: #F59E0B;
+  background: rgba(245, 158, 11, 0.1);
+}
+.status-indicator.offline::before {
+  content: ''; display: block; width: 6px; height: 6px; background: #F59E0B; border-radius: 50%;
+  animation: blink 1s infinite;
+}
+
+@keyframes blink { 50% { opacity: 0.5; } }
+
+.main-body {
+  flex: 1;
+  display: flex;
+  overflow: hidden;
+  padding: 20px;
+}
+
+.view-container {
+  width: 100%;
+  height: 100%;
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 4px 6px rgba(0,0,0,0.02);
+  border: 1px solid rgba(0,0,0,0.05);
+  overflow: hidden;
+}
+
+.fade-slide-enter-active, .fade-slide-leave-active { transition: all 0.25s ease; }
+.fade-slide-enter-from { opacity: 0; transform: translateY(10px); }
+.fade-slide-leave-to { opacity: 0; transform: translateY(-10px); }
+</style>
+src\views\Login.vue:
+<template>
+  <div class="login-container">
+    <div class="orb-bg">
+      <div class="orb orb-1"></div>
+      <div class="orb orb-2"></div>
+    </div>
+
+    <div class="login-card panel">
+      <div class="brand-area">
+        <div class="logo-box">AI</div>
+        <h1>Trinity Engine</h1>
+      </div>
+
+      <p class="subtitle">未来的小说创作终端</p>
+
+      <div class="form-area">
+        <div class="input-group">
+          <input
+            v-model="loginForm.username"
+            type="text"
+            placeholder="账号 / 用户名"
+            class="input-clean"
+            @keyup.enter="handleLogin"
+          >
+        </div>
+        <div class="input-group">
+          <input
+            v-model="loginForm.password"
+            type="password"
+            placeholder="密码"
+            class="input-clean"
+            @keyup.enter="handleLogin"
+          >
+        </div>
+
+        <button
+          @click="handleLogin"
+          class="btn-primary"
+          :disabled="loading"
+        >
+          {{ loading ? '连接中...' : '立即登录' }}
+        </button>
+      </div>
+
+      <div class="footer-actions">
+        <span @click="showRegisterModal = true" class="link-text">
+          没有账号？<span class="highlight">注册新用户</span>
+        </span>
+        <span class="divider">|</span>
+        <span @click="openResetModal" class="link-text forget-link">
+          忘记密码?
+        </span>
+      </div>
+    </div>
+
+    <div v-if="showRegisterModal" class="modal-mask">
+      <div class="modal-box register-box">
+        <div class="modal-header">
+          <h3>注册新账户</h3>
+          <span class="close-btn" @click="showRegisterModal = false">×</span>
+        </div>
+
+        <div class="modal-body">
+          <input v-model="regForm.username" placeholder="登录账号 (英文/数字)" class="modal-input">
+
+          <input v-model="regForm.nickname" placeholder="昵称 (如: 追风少年)" class="modal-input">
+
+          <input v-model="regForm.password" type="password" placeholder="设置密码" class="modal-input">
+
+          <div class="code-row">
+            <input v-model="regForm.email" placeholder="电子邮箱" class="modal-input email-input">
+            <button
+              class="code-btn"
+              :disabled="codeTimer > 0 || codeLoading"
+              @click="handleSendCode"
+            >
+              {{ codeTimer > 0 ? `${codeTimer}s后重发` : (codeLoading ? '发送中...' : '获取验证码') }}
+            </button>
+          </div>
+
+          <input v-model="regForm.code" placeholder="输入6位验证码" class="modal-input">
+        </div>
+
+        <div class="modal-footer">
+          <div v-if="errorMsg" class="error-text">{{ errorMsg }}</div>
+          <button @click="handleRegister" class="btn-primary full-btn" :disabled="loading">
+            {{ loading ? '注册中...' : '确认注册' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showResetModal" class="modal-mask">
+      <div class="modal-box register-box">
+        <div class="modal-header">
+          <h3>重置密码</h3>
+          <span class="close-btn" @click="showResetModal = false">×</span>
+        </div>
+
+        <div class="modal-body">
+          <div class="code-row">
+            <input v-model="resetForm.email" placeholder="请输入注册邮箱" class="modal-input email-input">
+            <button
+              class="code-btn"
+              :disabled="resetTimer > 0 || resetCodeLoading"
+              @click="handleSendResetCode"
+            >
+              {{ resetTimer > 0 ? `${resetTimer}s后重发` : (resetCodeLoading ? '发送中...' : '获取验证码') }}
+            </button>
+          </div>
+
+          <input v-model="resetForm.code" placeholder="邮件验证码" class="modal-input">
+
+          <input v-model="resetForm.new_password" type="password" placeholder="设置新密码" class="modal-input">
+        </div>
+
+        <div class="modal-footer">
+          <div v-if="resetErrorMsg" class="error-text">{{ resetErrorMsg }}</div>
+          <button @click="handleResetPassword" class="btn-primary full-btn" :disabled="resetLoading">
+            {{ resetLoading ? '重置中...' : '确认修改' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</template>
+
+<script setup>
+import { ref } from 'vue'
+import { useAuthStore } from '@/stores/auth'
+import { authApi } from '@/api'
+import { useDialogStore } from '@/stores/dialog'
+
+const authStore = useAuthStore()
+const dialog = useDialogStore()
+
+const loading = ref(false)
+const showRegisterModal = ref(false)
+const errorMsg = ref('')
+
+// 登录表单
+const loginForm = ref({ username: '', password: '' })
+
+// 注册表单
+const regForm = ref({ username: '', nickname: '', password: '', email: '', code: '' })
+const codeTimer = ref(0)
+const codeLoading = ref(false)
+
+// 🔥 新增：重置密码相关状态
+const showResetModal = ref(false)
+const resetForm = ref({ email: '', code: '', new_password: '' })
+const resetTimer = ref(0)
+const resetCodeLoading = ref(false)
+const resetLoading = ref(false)
+const resetErrorMsg = ref('')
+
+// 登录
+const handleLogin = async () => {
+  if (!loginForm.value.username || !loginForm.value.password) {
+    return dialog.show("请输入账号和密码", "提示")
+  }
+  loading.value = true
+  try {
+    await authStore.login(loginForm.value.username, loginForm.value.password)
+  } catch (e) {
+    dialog.show(e.response?.data?.detail || "登录失败，请检查账号密码", "登录失败")
+  } finally {
+    loading.value = false
+  }
+}
+
+// 注册：发验证码
+const handleSendCode = async () => {
+  if (!regForm.value.email) {
+    errorMsg.value = "请先填写邮箱地址"
+    return
+  }
+  if (!/^\w+([.-]?\w+)*@\w+([.-]?\w+)*(\.\w{2,3})+$/.test(regForm.value.email)) {
+    errorMsg.value = "邮箱格式不正确"
+    return
+  }
+  codeLoading.value = true
+  errorMsg.value = ''
+  try {
+    await authApi.sendCode(regForm.value.email)
+    codeTimer.value = 60
+    const timerId = setInterval(() => {
+      codeTimer.value--
+      if (codeTimer.value <= 0) clearInterval(timerId)
+    }, 1000)
+    dialog.show("验证码已发送，请查收邮件", "发送成功")
+  } catch(e) {
+    errorMsg.value = e.response?.data?.detail || "发送失败"
+  } finally {
+    codeLoading.value = false
+  }
+}
+
+// 注册：提交
+const handleRegister = async () => {
+  if (!regForm.value.username || !regForm.value.password || !regForm.value.code) {
+    errorMsg.value = "请填写完整信息"
+    return
+  }
+  loading.value = true
+  errorMsg.value = ''
+  try {
+    await authStore.register({
+      username: regForm.value.username,
+      nickname: regForm.value.nickname,
+      password: regForm.value.password,
+      email: regForm.value.email,
+      code: regForm.value.code
+    })
+    showRegisterModal.value = false
+  } catch(e) {
+    errorMsg.value = e.response?.data?.detail || "注册失败"
+  } finally {
+    loading.value = false
+  }
+}
+
+// 🔥 新增：重置密码逻辑
+const openResetModal = () => {
+  showResetModal.value = true
+  resetForm.value = { email: '', code: '', new_password: '' }
+  resetErrorMsg.value = ''
+}
+
+const handleSendResetCode = async () => {
+  if (!resetForm.value.email) {
+    resetErrorMsg.value = "请先填写邮箱地址"
+    return
+  }
+  resetCodeLoading.value = true
+  resetErrorMsg.value = ''
+  try {
+    await authApi.sendForgotPasswordCode(resetForm.value.email)
+    resetTimer.value = 60
+    const timerId = setInterval(() => {
+      resetTimer.value--
+      if (resetTimer.value <= 0) clearInterval(timerId)
+    }, 1000)
+    dialog.show("验证码已发送，请查收邮件", "发送成功")
+  } catch(e) {
+    resetErrorMsg.value = e.response?.data?.detail || "发送失败，请确认邮箱是否注册"
+  } finally {
+    resetCodeLoading.value = false
+  }
+}
+
+const handleResetPassword = async () => {
+  if (!resetForm.value.email || !resetForm.value.code || !resetForm.value.new_password) {
+    resetErrorMsg.value = "请填写完整信息"
+    return
+  }
+  resetLoading.value = true
+  resetErrorMsg.value = ''
+  try {
+    await authApi.resetPassword({
+      email: resetForm.value.email,
+      code: resetForm.value.code,
+      new_password: resetForm.value.new_password
+    })
+    dialog.show("密码重置成功，请使用新密码登录", "Success")
+    showResetModal.value = false
+  } catch(e) {
+    resetErrorMsg.value = e.response?.data?.detail || "重置失败"
+  } finally {
+    resetLoading.value = false
+  }
+}
+</script>
+
+<style scoped>
+/* 保持原有样式 */
+.login-container { width: 100vw; height: 100vh; display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden; font-family: 'Inter', sans-serif; }
+.orb-bg { position: absolute; inset: 0; z-index: -1; background: #F3F5F9; }
+.orb { position: absolute; border-radius: 50%; filter: blur(80px); opacity: 0.6; animation: float 20s infinite ease-in-out; }
+.orb-1 { width: 600px; height: 600px; background: #C8D5F3; top: -100px; left: -100px; }
+.orb-2 { width: 500px; height: 500px; background: #E0C8F3; bottom: -100px; right: -100px; animation-delay: -5s; }
+@keyframes float { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(30px, 50px); } }
+
+.login-card { width: 400px; padding: 48px; background: rgba(255, 255, 255, 0.7); backdrop-filter: blur(24px); border: 1px solid rgba(255, 255, 255, 0.8); border-radius: 24px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.05); display: flex; flex-direction: column; align-items: center; }
+.brand-area { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.logo-box { background: #000; color: #fff; width: 40px; height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 1.1rem; }
+h1 { font-size: 1.6rem; font-weight: 800; color: #111; margin: 0; letter-spacing: -0.5px; }
+.subtitle { color: #666; font-size: 0.95rem; margin-bottom: 40px; font-weight: 500; }
+
+.form-area { width: 100%; display: flex; flex-direction: column; gap: 16px; }
+.input-clean { width: 100%; padding: 14px 16px; border-radius: 12px; border: 1px solid transparent; background: rgba(255, 255, 255, 0.6); font-size: 1rem; outline: none; transition: all 0.2s; box-shadow: inset 0 1px 2px rgba(0,0,0,0.02); }
+.input-clean:focus { background: #fff; box-shadow: 0 4px 12px rgba(0,0,0,0.05); }
+
+.btn-primary { width: 100%; padding: 14px; background: #111; color: #fff; border: none; border-radius: 12px; font-weight: 600; cursor: pointer; transition: all 0.2s; margin-top: 10px; font-size: 1rem; }
+.btn-primary:hover { transform: translateY(-1px); box-shadow: 0 8px 20px rgba(0,0,0,0.15); }
+.btn-primary:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
+
+.footer-actions { margin-top: 24px; font-size: 0.9rem; color: #666; display: flex; align-items: center; gap: 8px; }
+.link-text { cursor: pointer; transition: color 0.2s; }
+.highlight { color: #000; font-weight: 600; text-decoration: underline; margin-left: 4px; }
+.divider { color: #ddd; font-size: 0.8rem; }
+.forget-link { color: #666; }
+.forget-link:hover { color: #000; text-decoration: underline; }
+
+/* Modal */
+.modal-mask { position: fixed; inset: 0; background: rgba(0,0,0,0.4); backdrop-filter: blur(5px); z-index: 999; display: flex; align-items: center; justify-content: center; }
+.register-box { width: 420px; background: #fff; border-radius: 20px; padding: 30px; box-shadow: 0 25px 50px rgba(0,0,0,0.2); animation: popIn 0.3s cubic-bezier(0.34, 1.56, 0.64, 1); }
+@keyframes popIn { from { opacity: 0; transform: scale(0.95) translateY(20px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+
+.modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; }
+.modal-header h3 { margin: 0; font-size: 1.25rem; font-weight: 700; color: #111; }
+.close-btn { font-size: 1.5rem; color: #999; cursor: pointer; line-height: 1; }
+.close-btn:hover { color: #000; }
+
+.modal-body { display: flex; flex-direction: column; gap: 16px; }
+.modal-input { width: 100%; padding: 12px 14px; border: 1px solid #E5E7EB; border-radius: 10px; outline: none; background: #F9FAFB; font-size: 0.95rem; transition: all 0.2s; }
+.modal-input:focus { background: #fff; border-color: #000; }
+
+.code-row { display: flex; gap: 10px; }
+.email-input { flex: 1; }
+.code-btn { width: 110px; background: #F3F4F6; border: 1px solid #E5E7EB; border-radius: 10px; color: #333; font-size: 0.85rem; cursor: pointer; font-weight: 500; transition: all 0.2s; }
+.code-btn:hover:not(:disabled) { background: #E5E7EB; }
+.code-btn:disabled { color: #999; cursor: not-allowed; }
+
+.modal-footer { margin-top: 24px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.error-text { color: #EF4444; font-size: 0.85rem; background: #FEF2F2; padding: 6px 12px; border-radius: 6px; width: 100%; text-align: center; }
+.full-btn { width: 100%; }
+</style>
+src\views\Settings.vue:
+<template>
+  <div class="settings-page">
+
+    <div class="page-intro">
+      <p>在此配置 LLM 模型凭证、Embedding 向量引擎以及您的写作偏好。</p>
+    </div>
+
+    <div class="settings-scroll-view">
+      <div class="settings-grid">
+
+        <div class="grid-column left-col">
+
+          <div class="panel setting-card">
+            <div class="card-header">
+              <div class="header-left">
+                <div class="icon-box">🔌</div>
+                <h3>模型凭证库 (LLM)</h3>
+              </div>
+              <button class="btn-icon-add" @click="openModal('llm')" title="添加新模型">
+                <span>+</span>
+              </button>
+            </div>
+
+            <div class="card-content">
+              <div v-if="credentials.length > 0" class="cred-list">
+                <div
+                  v-for="cred in credentials"
+                  :key="cred.id"
+                  class="cred-item"
+                  :class="{ active: cred.is_active }"
+                >
+                  <div class="cred-main">
+                    <div class="cred-row-1">
+                      <span class="provider-tag">{{ cred.provider }}</span>
+                      <strong class="model-name">{{ cred.model_name }}</strong>
+                    </div>
+                    <div class="cred-row-2">
+                      <span v-if="cred.is_active" class="status-dot">● 使用中</span>
+                      <span class="url-text">{{ cred.base_url ? shortUrl(cred.base_url) : 'Official' }}</span>
+                    </div>
+                  </div>
+
+                  <div class="cred-actions">
+                    <button v-if="!cred.is_active" class="action-btn activate" title="设为默认" @click="handleActivate('llm', cred.id)">⚡</button>
+                    <button class="action-btn edit" title="编辑" @click="openEditModal('llm', cred)">✎</button>
+                    <button class="action-btn delete" title="删除" @click="handleDelete('llm', cred.id)">🗑️</button>
+                  </div>
+                </div>
+              </div>
+
+              <div v-else class="empty-state">
+                暂无模型凭证，请点击右上角 "+" 添加。
+              </div>
+            </div>
+          </div>
+
+          <div class="panel setting-card">
+            <div class="card-header">
+              <div class="header-left">
+                <div class="icon-box">✍️</div>
+                <h3>创作偏好</h3>
+              </div>
+            </div>
+            <div class="card-content">
+
+              <div class="form-row">
+                <div class="form-item half">
+                  <label>单章字数</label>
+                  <div class="input-suffix">
+                    <input type="number" v-model="localSettings.targetWordCount" class="input-clean">
+                    <span class="suffix">字</span>
+                  </div>
+                </div>
+                <div class="form-item half">
+                  <label>预计完结</label>
+                  <div class="input-suffix">
+                    <input type="number" v-model="localSettings.totalChapters" class="input-clean">
+                    <span class="suffix">章</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="form-item">
+                <label>叙事视角</label>
+                <div class="pill-group">
+                  <div class="pill-option" :class="{ active: localSettings.narrativeView === 'third' }" @click="localSettings.narrativeView = 'third'">第三人称</div>
+                  <div class="pill-option" :class="{ active: localSettings.narrativeView === 'first' }" @click="localSettings.narrativeView = 'first'">第一人称</div>
+                </div>
+              </div>
+
+              <div class="switch-item">
+                <div class="switch-label"><span>自动保存</span></div>
+                <label class="toggle-switch"><input type="checkbox" v-model="localSettings.autoSave"><span class="slider"></span></label>
+              </div>
+
+              <div class="save-area">
+                 <button class="btn-soft full-width" @click="savePreferences">
+                   同步偏好设置
+                 </button>
+              </div>
+
+            </div>
+          </div>
+
+        </div>
+
+        <div class="grid-column right-col">
+
+          <div class="panel setting-card">
+            <div class="card-header">
+              <div class="header-left">
+                <div class="icon-box">🧠</div>
+                <h3>智能矩阵 (AI Matrix)</h3>
+              </div>
+            </div>
+            <div class="card-content">
+              <div class="info-tip" v-if="credentials.length === 0">
+                ⚠️ 请先在左侧添加模型凭证。
+              </div>
+
+              <div class="matrix-form">
+                <div class="form-item">
+                  <label>架构师模型 (Architect)</label>
+                  <div class="desc-text">负责世界观、大纲规划、逻辑审阅</div>
+                  <SelectMenu
+                    v-model="localSettings.architect_model_id"
+                    :options="availableCredOptions"
+                    placeholder="选择模型凭证..."
+                  />
+                </div>
+
+                <div class="form-item">
+                  <label>金牌写手模型 (Writer)</label>
+                  <div class="desc-text">负责正文撰写、扩写、润色</div>
+                  <SelectMenu
+                    v-model="localSettings.writer_model_id"
+                    :options="availableCredOptions"
+                    placeholder="选择模型凭证..."
+                  />
+                </div>
+
+                <div class="form-item">
+                  <div class="range-header">
+                    <label>创意度 (Temperature): {{ localSettings.temperature }}</label>
+                  </div>
+                  <input
+                    type="range"
+                    v-model="localSettings.temperature"
+                    min="0" max="1.5" step="0.1"
+                    class="styled-range"
+                    :style="{ '--p': (localSettings.temperature / 1.5) * 100 + '%' }"
+                  >
+                  <div class="range-labels"><span>严谨</span><span>狂野</span></div>
+                </div>
+              </div>
+
+              <div class="save-area">
+                 <button class="btn-primary full-width" @click="savePreferences">
+                   保存矩阵配置
+                 </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel setting-card">
+            <div class="card-header">
+              <div class="header-left">
+                <div class="icon-box">💾</div>
+                <h3>记忆引擎 (RAG)</h3>
+              </div>
+              <button class="btn-icon-add" @click="openModal('rag')" title="添加新RAG配置">
+                <span>+</span>
+              </button>
+            </div>
+
+            <div class="card-content">
+
+              <div v-if="ragConfigs.length > 0" class="cred-list">
+                 <div
+                  v-for="rc in ragConfigs"
+                  :key="rc.id"
+                  class="cred-item"
+                  :class="{ active: rc.is_active }"
+                >
+                  <div class="cred-main">
+                    <div class="cred-row-1">
+                      <strong class="model-name">{{ rc.name }}</strong>
+                      <span class="provider-tag rag-tag" :class="rc.mode">{{ rc.mode === 'online' ? rc.provider : 'LOCAL' }}</span>
+                    </div>
+                    <div class="cred-row-2">
+                      <span v-if="rc.is_active" class="status-dot">● 活跃</span>
+                      <span class="url-text">{{ rc.mode === 'online' ? rc.online_model_name : rc.local_model_path }}</span>
+                    </div>
+                  </div>
+
+                  <div class="cred-actions">
+                    <button v-if="!rc.is_active" class="action-btn activate" title="切换使用" @click="handleActivate('rag', rc.id)">⚡</button>
+                    <button class="action-btn edit" title="编辑" @click="openEditModal('rag', rc)">✎</button>
+                    <button class="action-btn delete" title="删除" @click="handleDelete('rag', rc.id)">🗑️</button>
+                  </div>
+                </div>
+              </div>
+
+              <div v-else class="empty-state">
+                暂无 RAG 配置，请点击右上角 "+" 添加。
+              </div>
+
+            </div>
+          </div>
+
+        </div>
+
+      </div>
+    </div>
+
+    <div v-if="showModal" class="modal-mask">
+      <div class="modal-box">
+        <div class="modal-header">
+          <h3>
+            {{ isEditing ? '编辑' : '添加' }}
+            {{ modalType === 'llm' ? '模型凭证' : 'RAG 配置' }}
+          </h3>
+          <span class="close-btn" @click="showModal = false">×</span>
+        </div>
+
+        <div class="modal-body">
+
+          <div v-if="modalType === 'llm'" class="fade-in-section">
+            <div class="form-row compact">
+              <div class="form-item half">
+                <label>厂商</label>
+                <SelectMenu v-model="llmForm.provider" :options="providerOptions" placeholder="厂商" @update:modelValue="onProviderChange" />
+              </div>
+              <div class="form-item half">
+                <label>模型名</label>
+                <input v-model="llmForm.model_name" class="input-clean" placeholder="e.g. gpt-4">
+              </div>
+            </div>
+
+            <div class="form-item">
+              <label>API Key</label>
+              <input v-model="llmForm.api_key" type="password" class="input-clean" :placeholder="isEditing ? '****** (保持不变)' : 'sk-...'">
+            </div>
+
+            <div class="form-item" v-if="llmForm.provider === 'wenxin'">
+              <label>Secret Key</label>
+              <input v-model="llmForm.secret_key" type="password" class="input-clean" :placeholder="isEditing ? '****** (保持不变)' : ''">
+            </div>
+
+            <div class="form-item">
+              <label>Base URL (可选)</label>
+              <input v-model="llmForm.base_url" class="input-clean" placeholder="e.g. https://api.deepseek.com/v1">
+            </div>
+          </div>
+
+          <div v-if="modalType === 'rag'" class="fade-in-section">
+             <div class="form-item">
+               <label>配置别名 (Alias)</label>
+               <input v-model="ragForm.name" class="input-clean" placeholder="e.g. 本地快速模式">
+             </div>
+
+             <div class="form-item">
+                <label>运行模式</label>
+                <div class="pill-group">
+                  <div class="pill-option" :class="{ active: ragForm.mode === 'local' }" @click="ragForm.mode = 'local'">🖥️ 本地模型</div>
+                  <div class="pill-option" :class="{ active: ragForm.mode === 'online' }" @click="ragForm.mode = 'online'">☁️ 在线 API</div>
+                </div>
+              </div>
+
+              <div v-if="ragForm.mode === 'local'" class="fade-in-section">
+                <div class="form-item">
+                  <label>模型路径 / HuggingFace ID</label>
+                  <input v-model="ragForm.local_model_path" class="input-clean" placeholder="shibing624/text2vec-base-chinese">
+                  <div class="desc-text">支持绝对路径，例如 D:/models/m3e-base</div>
+                </div>
+              </div>
+
+              <div v-if="ragForm.mode === 'online'" class="fade-in-section">
+                <div class="form-row compact">
+                   <div class="form-item half">
+                      <label>服务商</label>
+                      <SelectMenu
+                        v-model="ragForm.provider"
+                        :options="[{label:'OpenAI', value:'openai'}, {label:'DeepSeek', value:'deepseek'}, {label:'Custom', value:'custom'}]"
+                      />
+                   </div>
+                   <div class="form-item half">
+                      <label>Model Name</label>
+                      <input v-model="ragForm.online_model_name" class="input-clean" placeholder="text-embedding-3-small">
+                   </div>
+                </div>
+
+                <div class="form-item">
+                  <label>API Key</label>
+                  <input v-model="ragForm.api_key" type="password" class="input-clean" :placeholder="isEditing ? '******' : 'sk-...'">
+                </div>
+                <div class="form-item">
+                  <label>Base URL</label>
+                  <input v-model="ragForm.base_url" class="input-clean" placeholder="https://api.openai.com/v1">
+                </div>
+              </div>
+          </div>
+
+        </div>
+
+        <div class="modal-footer">
+          <button class="btn-soft" @click="handleTestConnection" :disabled="testing">
+            {{ testing ? '连接中...' : '📡 测试连接' }}
+          </button>
+
+          <div class="footer-right">
+            <button class="btn-text" @click="showModal = false">取消</button>
+            <button class="btn-primary" @click="handleSubmit" :disabled="!isEditing && !testPassed">
+              {{ isEditing ? '更新配置' : '确认添加' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</template>
+
+<script setup>
+import { ref, onMounted, reactive, computed } from 'vue'
+import { useProjectStore } from '@/stores/project'
+import { settingsApi } from '@/api'
+import { useDialogStore } from '@/stores/dialog'
+import SelectMenu from '@/components/SelectMenu.vue'
+
+const store = useProjectStore()
+const dialog = useDialogStore()
+
+// 数据源
+const credentials = ref([])
+const ragConfigs = ref([])
+
+// 模态框状态
+const showModal = ref(false)
+const modalType = ref('llm') // 'llm' or 'rag'
+const isEditing = ref(false)
+const editId = ref(null)
+
+const testing = ref(false)
+const testPassed = ref(false)
+
+// 偏好设置
+const localSettings = ref({
+  architect_model_id: null,
+  writer_model_id: null,
+  temperature: 0.8,
+  contextWindow: 10,
+  targetWordCount: 2000,
+  totalChapters: 20,
+  narrativeView: 'third',
+  autoSave: true
+})
+
+// 表单数据
+const llmForm = reactive({
+  provider: 'deepseek',
+  model_name: 'deepseek-chat',
+  api_key: '',
+  secret_key: '',
+  base_url: 'https://api.deepseek.com/v1'
+})
+
+const ragForm = reactive({
+  name: '默认配置',
+  mode: 'local',
+  provider: 'openai',
+  api_key: '',
+  base_url: '',
+  online_model_name: 'text-embedding-3-small',
+  local_model_path: 'shibing624/text2vec-base-chinese'
+})
+
+const providerOptions = [
+  { label: 'DeepSeek', value: 'deepseek' },
+  { label: 'OpenAI', value: 'openai' },
+  { label: 'Tongyi (阿里)', value: 'tongyi' },
+  { label: 'Gemini', value: 'gemini' },
+  { label: '文心一言', value: 'wenxin' }
+]
+
+const availableCredOptions = computed(() => {
+  return credentials.value.map(c => ({
+    label: `${c.model_name} (${c.provider})`,
+    value: c.id,
+    desc: c.base_url ? 'Custom URL' : 'Official'
+  }))
+})
+
+const shortUrl = (url) => {
+  if (!url) return ''
+  try { return new URL(url).hostname } catch (e) { return 'custom' }
+}
+
+const fetchData = async () => {
+  try {
+    // 1. 获取 LLM 凭证
+    const credRes = await settingsApi.getCredentials()
+    credentials.value = credRes.data
+
+    // 2. 获取 RAG 配置列表
+    try {
+      const ragRes = await settingsApi.getRagConfigs()
+      ragConfigs.value = ragRes.data
+    } catch(e) {}
+
+    // 3. 获取偏好
+    try {
+      const prefRes = await settingsApi.getPreferences()
+      if (prefRes.data && Object.keys(prefRes.data).length > 0) {
+        const s = prefRes.data
+        localSettings.value = {
+          architect_model_id: s.architect_model_id,
+          writer_model_id: s.writer_model_id,
+          temperature: s.temperature,
+          contextWindow: s.context_window,
+          targetWordCount: s.target_word_count,
+          totalChapters: s.total_chapters || 20,
+          narrativeView: s.narrative_view,
+          autoSave: s.auto_save
+        }
+        store.updateSettings(localSettings.value)
+      }
+    } catch(e) { }
+
+  } catch (e) { console.error(e) }
+}
+
+const openModal = (type) => {
+  modalType.value = type
+  isEditing.value = false
+  editId.value = null
+  testPassed.value = false
+
+  if (type === 'llm') {
+    llmForm.provider = 'deepseek'
+    llmForm.model_name = 'deepseek-chat'
+    llmForm.base_url = 'https://api.deepseek.com/v1'
+    llmForm.api_key = ''
+    llmForm.secret_key = ''
+  } else {
+    ragForm.name = '新 RAG 配置'
+    ragForm.mode = 'local'
+    ragForm.local_model_path = 'shibing624/text2vec-base-chinese'
+    ragForm.provider = 'openai'
+    ragForm.api_key = ''
+    ragForm.base_url = ''
+    ragForm.online_model_name = 'text-embedding-3-small'
+  }
+
+  showModal.value = true
+}
+
+const openEditModal = (type, item) => {
+  modalType.value = type
+  isEditing.value = true
+  editId.value = item.id
+  testPassed.value = true // 编辑时默认认为是好的，不需要强制测试
+
+  if (type === 'llm') {
+    llmForm.provider = item.provider
+    llmForm.model_name = item.model_name
+    llmForm.base_url = item.base_url || ''
+    llmForm.api_key = '' // 不回显
+    llmForm.secret_key = ''
+  } else {
+    ragForm.name = item.name
+    ragForm.mode = item.mode
+    ragForm.local_model_path = item.local_model_path
+    ragForm.provider = item.provider
+    ragForm.online_model_name = item.online_model_name
+    ragForm.base_url = item.base_url || ''
+    ragForm.api_key = item.api_key // 这里为了方便回显了，如果不想要回显可以清空
+  }
+
+  showModal.value = true
+}
+
+const onProviderChange = (val) => {
+  if (isEditing.value) return
+  testPassed.value = false
+  if (val === 'deepseek') {
+    llmForm.base_url = 'https://api.deepseek.com/v1'
+    llmForm.model_name = 'deepseek-chat'
+  } else if (val === 'openai') {
+    llmForm.base_url = 'https://api.openai.com/v1'
+    llmForm.model_name = 'gpt-4o'
+  } else {
+    llmForm.base_url = ''
+    llmForm.model_name = ''
+  }
+}
+
+const handleTestConnection = async () => {
+    testing.value = true
+    try {
+        if (modalType.value === 'llm') {
+             if (!llmForm.api_key) throw new Error("请填写 API Key")
+             await settingsApi.testConnection({ ...llmForm })
+        } else {
+             // RAG 测试
+             if (ragForm.mode === 'online' && !ragForm.api_key) throw new Error("在线模式请填写 API Key")
+             await settingsApi.testRagConnection({ ...ragForm })
+        }
+        testPassed.value = true
+        dialog.show("✅ 连接测试成功！", "通过")
+    } catch (e) {
+        testPassed.value = false
+        dialog.show("❌ 连接失败: " + (e.response?.data?.detail || e.message), "测试失败")
+    } finally {
+        testing.value = false
+    }
+}
+
+
+const handleSubmit = async () => {
+  try {
+    if (modalType.value === 'llm') {
+        if (isEditing.value) {
+          await settingsApi.updateCredential(editId.value, { ...llmForm })
+        } else {
+          await settingsApi.saveCredential({ ...llmForm })
+        }
+    } else {
+        // RAG Submit
+        if (isEditing.value) {
+           await settingsApi.updateRagConfig(editId.value, { ...ragForm })
+        } else {
+           await settingsApi.createRagConfig({ ...ragForm })
+        }
+    }
+
+    dialog.show("配置已保存！", "成功")
+    showModal.value = false
+    fetchData()
+  } catch (e) {
+    dialog.show("操作失败: " + (e.response?.data?.detail || e.message), "错误")
+  }
+}
+
+const handleDelete = async (type, id) => {
+  const isConfirmed = await dialog.confirm('确定要删除此配置吗？', '删除确认')
+  if(!isConfirmed) return
+  try {
+    if (type === 'llm') {
+       await settingsApi.deleteCredential(id)
+    } else {
+       await settingsApi.deleteRagConfig(id)
+    }
+    fetchData()
+  } catch(e) { dialog.show("删除失败", "错误") }
+}
+
+const handleActivate = async (type, id) => {
+  try {
+    if (type === 'llm') {
+        await settingsApi.activateCredential(id)
+    } else {
+        await settingsApi.activateRagConfig(id)
+    }
+    fetchData()
+  } catch(e) { dialog.show("切换失败", "错误") }
+}
+
+const savePreferences = async () => {
+  try {
+    const payload = {
+      architect_model_id: localSettings.value.architect_model_id,
+      writer_model_id: localSettings.value.writer_model_id,
+      temperature: localSettings.value.temperature,
+      context_window: localSettings.value.contextWindow,
+      target_word_count: localSettings.value.targetWordCount,
+      total_chapters: localSettings.value.totalChapters,
+      narrative_view: localSettings.value.narrativeView,
+      auto_save: localSettings.value.autoSave
+    }
+    await settingsApi.savePreferences(payload)
+    store.updateSettings(localSettings.value)
+    dialog.show("偏好设置已同步", "成功")
+  } catch (e) {
+    dialog.show("保存失败", "系统错误")
+  }
+}
+
+onMounted(() => {
+  fetchData()
+})
+</script>
+
+<style scoped>
+.settings-page {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0 10px; /* 留一点边距 */
+}
+
+.page-intro {
+  margin-bottom: 20px;
+  color: #666;
+  font-size: 0.9rem;
+}
+
+.settings-scroll-view {
+  flex: 1;
+  overflow-y: auto;
+  padding-right: 6px;
+  padding-bottom: 60px;
+}
+.settings-scroll-view::-webkit-scrollbar { width: 6px; }
+.settings-scroll-view::-webkit-scrollbar-thumb { background: #E5E7EB; border-radius: 4px; }
+
+/* Grid 布局 */
+.settings-grid {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 24px;
+  align-items: start;
+}
+
+.grid-column {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+/* 卡片 */
+.setting-card { background: rgba(255,255,255,0.6); border: none; border-radius: 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.02); display: flex; flex-direction: column; }
+.card-header { padding: 16px 20px; border-bottom: 1px solid rgba(0,0,0,0.03); display: flex; justify-content: space-between; align-items: center; }
+.header-left { display: flex; align-items: center; gap: 10px; }
+.icon-box { font-size: 1.2rem; }
+.card-header h3 { font-size: 1rem; font-weight: 600; color: #111; margin: 0; }
+.card-content { padding: 20px; display: flex; flex-direction: column; gap: 20px; }
+
+/* 列表 */
+.cred-list { display: flex; flex-direction: column; gap: 10px; }
+.cred-item { background: #fff; border: 1px solid rgba(0,0,0,0.05); border-radius: 10px; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; transition: all 0.2s; }
+.cred-item:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(0,0,0,0.05); }
+.cred-item.active { border-color: #10B981; background: #F0FDF4; }
+
+.cred-main { display: flex; flex-direction: column; gap: 4px; }
+.cred-row-1 { display: flex; align-items: center; gap: 8px; }
+.provider-tag { font-size: 0.65rem; background: #111; color: #fff; padding: 2px 6px; border-radius: 4px; font-weight: 600; text-transform: uppercase; }
+.rag-tag.online { background: #2563EB; }
+.rag-tag.local { background: #9333EA; }
+
+.model-name { font-size: 0.9rem; font-weight: 600; color: #333; }
+.cred-row-2 { display: flex; align-items: center; gap: 8px; font-size: 0.75rem; color: #666; }
+.status-dot { color: #10B981; font-weight: 600; }
+
+.cred-actions { display: flex; gap: 8px; opacity: 0; transition: opacity 0.2s; }
+.cred-item:hover .cred-actions { opacity: 1; }
+
+.action-btn { width: 28px; height: 28px; border-radius: 6px; border: 1px solid rgba(0,0,0,0.1); background: #fff; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 0.85rem; transition: all 0.2s; }
+.action-btn:hover { background: #f5f5f5; transform: scale(1.1); }
+.action-btn.delete:hover { background: #FEF2F2; color: #EF4444; border-color: #FECACA; }
+.action-btn.activate:hover { background: #F0FDF4; color: #10B981; border-color: #BBF7D0; }
+
+.btn-icon-add { width: 32px; height: 32px; border-radius: 8px; background: #111; color: #fff; border: none; font-size: 1.2rem; cursor: pointer; display: flex; align-items: center; justify-content: center; line-height: 1; transition: all 0.2s; }
+.btn-icon-add:hover { background: #333; transform: scale(1.05); }
+
+.empty-state { text-align: center; color: #999; padding: 20px; font-size: 0.9rem; border: 1px dashed #E5E7EB; border-radius: 8px; }
+
+/* 表单组件 */
+.form-row { display: flex; gap: 12px; }
+.form-row.compact { margin-bottom: 8px; }
+.half { flex: 1; }
+.form-item { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.form-item label { font-size: 0.8rem; font-weight: 600; color: #555; }
+.desc-text { font-size: 0.75rem; color: #888; margin-top: -2px; }
+.info-tip { background: #FEF3C7; color: #92400E; padding: 10px; border-radius: 8px; font-size: 0.85rem; margin-bottom: 10px; }
+
+.save-area { margin-top: 10px; }
+
+/* Modal */
+.modal-mask { position: fixed; inset: 0; background: rgba(0,0,0,0.3); backdrop-filter: blur(4px); z-index: 999; display: flex; align-items: center; justify-content: center; }
+.modal-box { background: #fff; border-radius: 16px; width: 450px; box-shadow: 0 20px 60px rgba(0,0,0,0.15); overflow: hidden; display: flex; flex-direction: column; }
+.modal-header { padding: 16px 20px; border-bottom: 1px solid #F3F4F6; display: flex; justify-content: space-between; align-items: center; background: #FAFAFA; }
+.modal-header h3 { margin: 0; font-size: 1rem; font-weight: 700; }
+.close-btn { cursor: pointer; font-size: 1.2rem; color: #999; line-height: 1; }
+.close-btn:hover { color: #333; }
+.modal-body { padding: 20px; }
+.modal-footer { padding: 16px 20px; background: #FAFAFA; border-top: 1px solid #F3F4F6; display: flex; justify-content: space-between; align-items: center; }
+.footer-right { display: flex; gap: 10px; }
+
+/* Inputs & Buttons */
+.input-clean { border: 1px solid transparent; background: rgba(255, 255, 255, 0.5); border-radius: 10px; padding: 8px 12px; outline: none; transition: all 0.2s; width: 100%; box-shadow: inset 0 1px 2px rgba(0,0,0,0.03); font-size: 0.9rem; }
+.input-clean:focus { background: #fff; box-shadow: 0 4px 12px rgba(0,0,0,0.05); }
+.modal-body .input-clean { background: #F3F4F6; }
+.modal-body .input-clean:focus { background: #FFF; }
+
+.btn-soft { padding: 8px 16px; border: 1px solid rgba(0,0,0,0.1); background: #fff; border-radius: 8px; cursor: pointer; font-weight: 600; color: #333; transition: all 0.2s; font-size: 0.85rem; }
+.btn-soft:hover:not(:disabled) { background: #f3f3f3; transform: translateY(-1px); }
+.btn-soft:disabled { opacity: 0.6; cursor: not-allowed; }
+
+.btn-text { padding: 8px 16px; background: transparent; border: none; cursor: pointer; color: #666; font-size: 0.85rem; font-weight: 500; }
+.btn-text:hover { color: #333; }
+
+.btn-primary { background: #111; color: #fff; padding: 8px 20px; border-radius: 10px; border: none; cursor: pointer; font-weight: 600; transition: transform 0.2s; font-size: 0.9rem; }
+.btn-primary:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(0,0,0,0.15); }
+.btn-primary:disabled { opacity: 0.5; cursor: not-allowed; background: #666; }
+.full-width { width: 100%; }
+
+/* Range & Switch */
+.range-header { display: flex; justify-content: space-between; margin-bottom: 6px; }
+.styled-range { --p: 50%; -webkit-appearance: none; width: 100%; height: 6px; border-radius: 3px; background: #E4E4E7; outline: none; background-image: linear-gradient(#333, #333); background-size: var(--p, 50%) 100%; background-repeat: no-repeat; }
+.styled-range::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 2px solid #333; cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+.range-labels { display: flex; justify-content: space-between; font-size: 0.75rem; color: #999; margin-top: 4px; }
+.switch-item { display: flex; justify-content: space-between; align-items: center; height: 42px; }
+.switch-label span { font-weight: 600; font-size: 0.85rem; }
+.toggle-switch { position: relative; width: 40px; height: 22px; }
+.toggle-switch input { opacity: 0; width: 0; height: 0; }
+.slider { position: absolute; inset: 0; background: #E4E4E7; border-radius: 34px; transition: .3s; cursor: pointer; }
+.slider:before { position: absolute; content: ""; height: 16px; width: 16px; left: 3px; bottom: 3px; background: white; border-radius: 50%; transition: .3s; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+input:checked + .slider { background: #111; }
+input:checked + .slider:before { transform: translateX(18px); }
+.input-suffix { position: relative; display: flex; align-items: center; }
+.input-suffix input { padding-right: 40px; }
+.input-suffix .suffix { position: absolute; right: 12px; font-size: 0.8rem; color: #999; pointer-events: none; }
+.pill-group { display: flex; background: rgba(0,0,0,0.05); padding: 4px; border-radius: 10px; }
+.pill-option { flex: 1; text-align: center; padding: 8px; font-size: 0.85rem; font-weight: 500; cursor: pointer; border-radius: 8px; color: #666; transition: all 0.2s; }
+.pill-option.active { background: #fff; color: #000; box-shadow: 0 2px 4px rgba(0,0,0,0.05); font-weight: 600; }
+
+/* 🔥 动画效果 */
+.fade-in-section { animation: fadeIn 0.3s ease-out; }
+@keyframes fadeIn { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
+</style>
+src\views\Studio.vue:
+<template>
+  <div class="studio-wrapper">
+    <div class="sidebar-col">
+      <div class="col-header">
+        <h3>章节大纲</h3>
+        <span class="badge">{{ chapters.length }} 章</span>
+      </div>
+      <div class="chapter-list">
+        <div v-if="chapters.length === 0" class="empty-tip">
+          暂无生成内容<br>请前往仪表盘启动生成
+        </div>
+        <div
+          v-for="chap in chapters" :key="chap.chapter_num"
+          class="chapter-card"
+          :class="{ active: activeNum === chap.chapter_num }"
+          @click="selectChapter(chap)"
+        >
+          <div class="card-top">
+            <span class="chap-idx">Chapter {{ chap.chapter_num }}</span>
+          </div>
+          <div class="card-title">{{ chap.title }}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="editor-col">
+      <div class="editor-toolbar">
+        <button class="tool-btn" title="保存功能暂未开放">💾 保存</button>
+        <div class="spacer"></div>
+
+        <button
+          v-if="activeNum > 0"
+          @click="handleRewrite"
+          class="tool-btn danger-btn"
+        >
+          ↺ 重写本章及后续
+        </button>
+
+        <button class="tool-btn" @click="handleAiAssist('expand')">✨ AI 扩写</button>
+        <button class="tool-btn" @click="handleAiAssist('polish')">🪄 AI 润色</button>
+      </div>
+
+      <textarea
+        ref="editorRef"
+        class="main-editor"
+        v-model="currentContent"
+        placeholder="在此处开始创作，或点击左侧章节查看 AI 生成的内容..."
+      ></textarea>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { ref, onMounted, onUnmounted } from 'vue'
+import { useProjectStore } from '@/stores/project'
+import { projectApi } from '@/api'
+import { useDialogStore } from '@/stores/dialog' // 🔥 引入
+
+const store = useProjectStore()
+const dialog = useDialogStore() // 🔥 初始化
+const chapters = ref([])
+const activeNum = ref(0)
+const currentContent = ref("")
+const editorRef = ref(null)
+let timer = null
+
+const fetchChapters = async () => {
+  if (!store.projectId) return
+  try {
+    const res = await projectApi.getChapters(store.projectId)
+    if (res.data.length !== chapters.value.length) {
+      const isFirstLoad = chapters.value.length === 0
+      chapters.value = res.data
+
+      if (activeNum.value > 0) {
+        const target = chapters.value.find(c => c.chapter_num === activeNum.value)
+        if(target && target.content !== currentContent.value) {
+           // 简单起见，如果用户正在打字，暂时不覆盖
+        }
+      } else if (isFirstLoad && chapters.value.length > 0) {
+        selectChapter(chapters.value[chapters.value.length - 1])
+      }
+    }
+  } catch(e) {}
+}
+
+const selectChapter = (chap) => {
+  activeNum.value = chap.chapter_num
+  const target = chapters.value.find(c => c.chapter_num === chap.chapter_num)
+  if (target) {
+    currentContent.value = target.content || ""
+  }
+}
+
+const handleRewrite = async () => {
+  if (!store.projectId || !activeNum.value) return
+  const confirmMsg = `⚠️ 警告：确定要重写 [第 ${activeNum.value} 章] 吗？\n\n此操作将【永久删除】第 ${activeNum.value} 章以及它之后的所有章节，并从这里重新开始生成。\n此操作无法撤销！`
+  const isConfirmed = await dialog.confirm(confirmMsg, "高风险：回滚重写")
+  if (isConfirmed) {
+    try {
+      await projectApi.rollback(store.projectId, activeNum.value)
+      dialog.show(`已回滚至第 ${activeNum.value} 章之前。请前往仪表盘点击“继续生成”。`, "回滚成功")
+      activeNum.value = 0
+      currentContent.value = ""
+      chapters.value = []
+      fetchChapters()
+    } catch(e) {
+      dialog.show("回滚失败: " + e.message, "Error")
+    }
+  }
+}
+
+const handleAiAssist = async (action) => {
+  if (!store.projectId) return
+  const textarea = editorRef.value
+  if (!textarea) return
+
+  // 1. 获取选中文字
+  const start = textarea.selectionStart
+  const end = textarea.selectionEnd
+  const selectedText = currentContent.value.substring(start, end)
+
+  if (!selectedText || selectedText.trim().length === 0) {
+    // 🔥 替换 alert
+    dialog.show("请先用鼠标【选中】一段你想要处理的文字！", "操作提示")
+    return
+  }
+
+  // 2. 获取上下文 (选区之前的 500 个字符)
+  const contextStart = Math.max(0, start - 500)
+  const contextText = currentContent.value.substring(contextStart, start)
+
+  // 3. UI 反馈
+  const originalSelection = selectedText
+  const before = currentContent.value.substring(0, start)
+  const after = currentContent.value.substring(end)
+  currentContent.value = before + "【🤖 AI 正在处理...】" + after
+
+  try {
+    const res = await projectApi.assist({
+      project_id: store.projectId,
+      text: selectedText,
+      action: action,
+      context: contextText
+    })
+
+    const newText = res.data.result
+
+    // 4. 替换回去
+    currentContent.value = before + newText + after
+
+    const target = chapters.value.find(c => c.chapter_num === activeNum.value)
+    if(target) target.content = currentContent.value
+
+  } catch (e) {
+    currentContent.value = before + originalSelection + after
+    // 🔥 替换 alert
+    dialog.show("AI 罢工了: " + (e.response?.data?.detail || e.message), "处理失败")
+  }
+}
+
+onMounted(() => {
+  fetchChapters()
+  timer = setInterval(fetchChapters, 5000)
+})
+
+onUnmounted(() => {
+  clearInterval(timer)
+})
+</script>
+
+<style scoped>
+.studio-wrapper { display: flex; gap: 20px; height: 100%; }
+
+.sidebar-col { width: 280px; background: #fff; border-radius: 16px; display: flex; flex-direction: column; flex-shrink: 0; box-shadow: 0 2px 8px rgba(0,0,0,0.03); }
+.col-header { padding: 20px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #f0f0f0; }
+.col-header h3 { font-size: 1rem; font-weight: 700; margin: 0; }
+.badge { background: #f0f0f0; padding: 2px 8px; border-radius: 10px; font-size: 0.75rem; color: #666; }
+
+.chapter-list { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.chapter-list::-webkit-scrollbar { display: none; }
+.empty-tip { text-align: center; color: #999; font-size: 0.8rem; margin-top: 40px; line-height: 1.6; }
+
+.chapter-card { padding: 12px 16px; border-radius: 10px; cursor: pointer; transition: all 0.2s; border: 1px solid transparent; background: #f9f9f9; }
+.chapter-card:hover { background: #efefef; }
+.chapter-card.active { background: #000; color: #fff; box-shadow: 0 4px 12px rgba(0,0,0,0.15); }
+.chapter-card.active .chap-idx { color: rgba(255,255,255,0.6); }
+
+.chap-idx { font-size: 0.7rem; color: #999; text-transform: uppercase; font-weight: 700; letter-spacing: 0.5px; margin-bottom: 4px; display: block; }
+.card-title { font-size: 0.9rem; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.editor-col { flex: 1; background: #fff; border-radius: 16px; display: flex; flex-direction: column; box-shadow: 0 2px 8px rgba(0,0,0,0.03); }
+.editor-toolbar { padding: 12px 24px; border-bottom: 1px solid #f0f0f0; display: flex; gap: 10px; align-items: center; }
+.spacer { flex: 1; }
+.tool-btn { border: none; background: #f5f5f5; padding: 6px 12px; border-radius: 6px; font-size: 0.85rem; cursor: pointer; color: #333; transition: all 0.2s; }
+.tool-btn:hover { background: #e0e0e0; }
+
+.danger-btn { background: #FEF2F2; color: #EF4444; }
+.danger-btn:hover { background: #FEE2E2; color: #B91C1C; }
+
+.main-editor { flex: 1; border: none; padding: 40px 60px; font-size: 1.1rem; line-height: 1.8; color: #333; resize: none; outline: none; font-family: 'Georgia', serif; }
+</style>
+src\views\StyleLibrary.vue:
+<template>
+  <div class="style-lib-container">
+
+    <div class="lib-header">
+      <div class="header-left">
+        <h2>文风投喂站</h2>
+        <p class="subtitle">在此上传您喜欢的名家片段或旧作，AI 将模仿其语感。</p>
+      </div>
+      <button class="btn-primary" @click="openAddModal">
+        <span>+</span> 投喂新样章
+      </button>
+    </div>
+
+    <div class="lib-content">
+      <div v-if="loading" class="loading-state">
+        <div class="spinner"></div>
+        <p>加载样本数据...</p>
+      </div>
+
+      <div v-else-if="styles.length === 0" class="empty-state">
+        <div class="empty-icon">📜</div>
+        <h3>暂无样章</h3>
+        <p>点击右上角按钮添加您的第一个文风样本</p>
+      </div>
+
+      <div v-else class="styles-grid">
+        <div v-for="item in styles" :key="item.id" class="style-card panel">
+          <div class="card-header">
+            <span class="style-name">{{ item.name }}</span>
+            <button class="btn-icon delete" @click="handleDelete(item.id, item.name)">🗑️</button>
+          </div>
+          <div class="card-body">
+            <p class="preview-text">{{ item.preview }}</p>
+          </div>
+          <div class="card-footer">
+            <span class="date">上传于 {{ formatDate(item.created_at) }}</span>
+            <button class="btn-text" @click="viewDetail(item)">查看全文</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showModal" class="modal-mask">
+      <div class="modal-box large-box">
+        <div class="modal-header">
+          <h3>{{ isViewMode ? '样章详情' : '投喂新样章' }}</h3>
+          <span class="close-btn" @click="showModal = false">×</span>
+        </div>
+
+        <div class="modal-body">
+          <div class="form-item">
+            <label>样章名称</label>
+            <input
+              v-model="form.name"
+              class="modal-input"
+              placeholder="例如：雪中悍刀行-第一章"
+              :disabled="isViewMode"
+            >
+          </div>
+          <div class="form-item full-height">
+            <label>正文内容 (建议 500-2000 字，越长越准)</label>
+            <textarea
+              v-model="form.content"
+              class="modal-input text-area"
+              placeholder="请粘贴一段风格鲜明的小说正文..."
+              :disabled="isViewMode"
+            ></textarea>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button class="btn-cancel" @click="showModal = false">
+            {{ isViewMode ? '关闭' : '取消' }}
+          </button>
+          <button v-if="!isViewMode" class="btn-confirm" @click="handleSubmit" :disabled="submitting">
+            {{ submitting ? '保存中...' : '确认投喂' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</template>
+
+<script setup>
+import { ref, onMounted } from 'vue'
+import { styleRefApi } from '@/api'
+import { useDialogStore } from '@/stores/dialog'
+
+const dialog = useDialogStore()
+const styles = ref([])
+const loading = ref(true)
+const showModal = ref(false)
+const isViewMode = ref(false)
+const submitting = ref(false)
+
+const form = ref({ name: '', content: '' })
+
+const fetchStyles = async () => {
+  loading.value = true
+  try {
+    const res = await styleRefApi.list()
+    styles.value = res.data
+  } catch (e) {
+    console.error(e)
+  } finally {
+    loading.value = false
+  }
+}
+
+const openAddModal = () => {
+  isViewMode.value = false
+  form.value = { name: '', content: '' }
+  showModal.value = true
+}
+
+const viewDetail = (item) => {
+  isViewMode.value = true
+  // 列表接口返回了 full_content
+  form.value = { name: item.name, content: item.full_content }
+  showModal.value = true
+}
+
+const handleSubmit = async () => {
+  if (!form.value.name || form.value.content.length < 50) {
+    return dialog.show("请填写名称，且内容不得少于 50 字", "提示")
+  }
+
+  submitting.value = true
+  try {
+    await styleRefApi.add(form.value)
+    dialog.show("样章投喂成功！", "Success")
+    showModal.value = false
+    fetchStyles()
+  } catch (e) {
+    dialog.show("保存失败: " + (e.response?.data?.detail || e.message), "Error")
+  } finally {
+    submitting.value = false
+  }
+}
+
+const handleDelete = async (id, name) => {
+  const confirm = await dialog.confirm(`确定要删除样章《${name}》吗？引用此样章的项目将自动解除关联。`, "删除确认")
+  if (confirm) {
+    try {
+      await styleRefApi.delete(id)
+      dialog.show("删除成功", "Success")
+      fetchStyles()
+    } catch (e) {
+      dialog.show("删除失败", "Error")
+    }
+  }
+}
+
+const formatDate = (str) => {
+  if(!str) return ''
+  return new Date(str).toLocaleDateString()
+}
+
+onMounted(() => {
+  fetchStyles()
+})
+</script>
+
+<style scoped>
+.style-lib-container {
+  height: 100%;
+  padding: 20px 40px;
+  display: flex;
+  flex-direction: column;
+  font-family: 'Inter', sans-serif;
+}
+
+.lib-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 30px;
+}
+
+.header-left h2 { font-size: 1.8rem; font-weight: 700; color: #111; margin: 0 0 8px 0; }
+.subtitle { color: #666; font-size: 0.95rem; }
+
+.lib-content { flex: 1; overflow-y: auto; }
+
+/* Grid 布局 */
+.styles-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 24px;
+  padding-bottom: 40px;
+}
+
+.style-card {
+  background: #fff;
+  border-radius: 16px;
+  border: 1px solid rgba(0,0,0,0.05);
+  box-shadow: 0 4px 12px rgba(0,0,0,0.02);
+  display: flex;
+  flex-direction: column;
+  transition: all 0.2s;
+  height: 220px;
+}
+
+.style-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 12px 24px rgba(0,0,0,0.06);
+  border-color: #E5E7EB;
+}
+
+.card-header {
+  padding: 16px 20px;
+  border-bottom: 1px solid #F3F4F6;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.style-name { font-weight: 700; color: #111; font-size: 1rem; }
+
+.card-body {
+  flex: 1;
+  padding: 16px 20px;
+  overflow: hidden;
+}
+
+.preview-text {
+  font-size: 0.9rem;
+  color: #666;
+  line-height: 1.6;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.card-footer {
+  padding: 12px 20px;
+  background: #FAFAFA;
+  border-top: 1px solid #F3F4F6;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-radius: 0 0 16px 16px;
+}
+
+.date { font-size: 0.75rem; color: #9CA3AF; }
+
+.btn-primary {
+  background: #111;
+  color: #fff;
+  border: none;
+  padding: 10px 20px;
+  border-radius: 8px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transition: all 0.2s;
+}
+.btn-primary:hover { background: #333; transform: translateY(-1px); }
+
+.btn-icon { background: transparent; border: none; cursor: pointer; opacity: 0.5; transition: opacity 0.2s; font-size: 1rem; }
+.btn-icon:hover { opacity: 1; }
+.btn-icon.delete:hover { transform: scale(1.1); }
+
+.btn-text { background: transparent; border: none; color: #2563EB; font-size: 0.85rem; font-weight: 600; cursor: pointer; }
+.btn-text:hover { text-decoration: underline; }
+
+/* 弹窗 */
+.modal-mask { position: fixed; inset: 0; background: rgba(0,0,0,0.3); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; z-index: 999; }
+.modal-box { background: #fff; border-radius: 20px; box-shadow: 0 20px 60px rgba(0,0,0,0.15); display: flex; flex-direction: column; }
+.large-box { width: 800px; height: 80vh; max-height: 800px; }
+
+.modal-header { padding: 20px 24px; border-bottom: 1px solid #eee; display: flex; justify-content: space-between; align-items: center; }
+.modal-header h3 { margin: 0; font-size: 1.2rem; }
+.close-btn { font-size: 1.5rem; color: #999; cursor: pointer; }
+
+.modal-body { padding: 24px; flex: 1; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; }
+.form-item { display: flex; flex-direction: column; gap: 8px; }
+.form-item.full-height { flex: 1; display: flex; flex-direction: column; }
+.form-item label { font-weight: 600; font-size: 0.9rem; color: #374151; }
+
+.modal-input { padding: 12px; border: 1px solid #E5E7EB; border-radius: 8px; font-size: 1rem; outline: none; transition: border 0.2s; }
+.modal-input:focus { border-color: #111; }
+.text-area { flex: 1; resize: none; line-height: 1.6; font-family: 'Georgia', serif; }
+
+.modal-footer { padding: 16px 24px; border-top: 1px solid #eee; display: flex; justify-content: flex-end; gap: 12px; background: #FAFAFA; border-radius: 0 0 20px 20px; }
+.btn-cancel { padding: 10px 20px; border: 1px solid #ddd; background: #fff; border-radius: 8px; cursor: pointer; }
+.btn-confirm { padding: 10px 24px; background: #111; color: #fff; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; }
+.btn-confirm:disabled { opacity: 0.6; cursor: not-allowed; }
+
+/* 状态 */
+.loading-state, .empty-state { text-align: center; padding-top: 100px; color: #9CA3AF; }
+.empty-icon { font-size: 3rem; margin-bottom: 10px; opacity: 0.5; }
+.spinner { width: 30px; height: 30px; border: 3px solid #eee; border-top-color: #111; border-radius: 50%; margin: 0 auto 20px; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+</style>
+src\views\Wiki.vue:
+<template>
+  <div class="wiki-container">
+    <div class="wiki-header-row">
+      <h2 class="section-title">世界观与大纲设定 (World & Arc)</h2>
+
+      <div class="wiki-tabs">
+        <div
+          class="tab-item"
+          :class="{ active: currentTab === 'characters' }"
+          @click="currentTab = 'characters'"
+        >
+          👥 角色档案
+        </div>
+        <div
+          class="tab-item"
+          :class="{ active: currentTab === 'global_arc' }"
+          @click="currentTab = 'global_arc'"
+        >
+          🌍 宏观大纲
+        </div>
+        <div
+          class="tab-item"
+          :class="{ active: currentTab === 'chapter_outlines' }"
+          @click="currentTab = 'chapter_outlines'"
+        >
+          📑 分章细纲
+        </div>
+      </div>
+
+      <div class="header-right-area">
+        <button v-if="currentTab === 'characters'" class="btn-add" @click="openAddModal">+ 添加角色</button>
+      </div>
+    </div>
+
+    <div v-if="loading" class="state-box">
+      <div class="spinner"></div>
+      <p>正在读取神经网络数据...</p>
+    </div>
+
+    <div v-else-if="currentTab === 'characters'" class="tab-content">
+      <div v-if="characters.length === 0" class="state-box">
+        <p class="empty-text">暂无角色数据</p>
+        <p class="sub-text">请等待初始化完成，或手动添加角色。</p>
+      </div>
+
+      <div v-else class="character-grid">
+        <div v-for="(char, index) in characters" :key="index" class="char-card panel" @click="openEditModal(char)">
+          <div class="card-top">
+            <div class="char-avatar-box" :class="getRoleClass(char.role)">{{ char.name ? char.name[0] : '?' }}</div>
+            <div class="char-meta">
+              <div class="name-row">
+                <h3>{{ char.name }}</h3>
+                <span class="role-badge" :class="getRoleClass(char.role)">{{ char.role || '配角' }}</span>
+              </div>
+              <span class="tag">{{ char.archetype }}</span>
+            </div>
+          </div>
+
+          <div class="status-bar-wrapper">
+            <div class="status-label">
+              <span>Core Drive</span>
+              <span>Active</span>
+            </div>
+            <div class="progress-bg">
+              <div class="progress-fill" style="width: 100%; background: #10b981;"></div>
+            </div>
+          </div>
+
+          <div class="vector-box" v-if="char.vector">
+             <div class="v-row"><strong>🎯 目标:</strong> {{ char.vector.target }}</div>
+             <div class="v-row"><strong>😨 恐惧:</strong> {{ char.vector.fear }}</div>
+          </div>
+
+          <div class="desc-area">
+            <p class="desc-label">当前状态 (点击编辑):</p>
+            <p class="desc">
+              {{ char.current_status || (char.status_effects || []).join(', ') || '正常' }}
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div v-else-if="currentTab === 'global_arc'" class="tab-content fade-in">
+      <div v-if="!globalArc.hook" class="state-box">
+        <p class="empty-text">暂无宏观大纲</p>
+        <p class="sub-text">AI 尚未生成全局故事弧光。</p>
+      </div>
+      <div v-else class="arc-container">
+        <div class="arc-card panel hook">
+          <div class="arc-label">🟢 起 (The Hook)</div>
+          <div class="arc-text">{{ globalArc.hook }}</div>
+        </div>
+        <div class="arc-connector">⬇</div>
+        <div class="arc-card panel journey">
+          <div class="arc-label">🔵 承 (The Journey)</div>
+          <div class="arc-text">{{ globalArc.journey }}</div>
+        </div>
+        <div class="arc-connector">⬇</div>
+        <div class="arc-card panel climax">
+          <div class="arc-label">🔴 转 (The Climax)</div>
+          <div class="arc-text">{{ globalArc.climax }}</div>
+        </div>
+        <div class="arc-connector">⬇</div>
+        <div class="arc-card panel resolution">
+          <div class="arc-label">🟣 合 (The Resolution)</div>
+          <div class="arc-text">{{ globalArc.resolution }}</div>
+        </div>
+      </div>
+    </div>
+
+    <div v-else-if="currentTab === 'chapter_outlines'" class="tab-content fade-in">
+      <div v-if="chapterOutlines.length === 0" class="state-box">
+        <p class="empty-text">暂无细纲</p>
+        <p class="sub-text">请在仪表盘启动生成，AI 会自动规划后续章节。</p>
+      </div>
+      <div v-else class="timeline-list">
+        <div v-for="chap in chapterOutlines" :key="chap.chapter_num" class="outline-item panel">
+          <div class="outline-header">
+            <span class="chap-badge">Chapter {{ chap.chapter_num }}</span>
+            <h3 class="chap-title">{{ chap.title }}</h3>
+          </div>
+          <div class="outline-body">
+            <div class="info-row">
+              <span class="icon">🎬</span>
+              <span class="visual-key">{{ chap.visual_key }}</span>
+            </div>
+            <div class="info-row plot">
+              <span class="icon">📝</span>
+              <p>{{ chap.plot_point }}</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showModal" class="modal-mask">
+      <div class="modal-box">
+        <h3>{{ isEditing ? '编辑角色档案' : '添加新角色' }}</h3>
+
+        <div class="split-row">
+          <input v-model="form.name" placeholder="角色姓名" class="modal-input" :disabled="isEditing" title="姓名是唯一ID，暂不支持修改">
+          <select v-model="form.role" class="modal-input input-clean" style="width: 100px;">
+            <option value="主角">主角</option>
+            <option value="反派">反派</option>
+            <option value="配角">配角</option>
+            <option value="路人">路人</option>
+          </select>
+        </div>
+
+        <input v-model="form.archetype" placeholder="角色原型 (如: 疯狂科学家)" class="modal-input">
+
+        <div class="split-row">
+          <input v-model="form.target" placeholder="核心欲望" class="modal-input half">
+          <input v-model="form.fear" placeholder="核心恐惧" class="modal-input half">
+        </div>
+
+        <textarea v-model="form.desc" placeholder="简短描述与当前状态..." rows="3" class="modal-input"></textarea>
+
+        <div class="modal-actions">
+          <button @click="showModal = false" class="btn-cancel">取消</button>
+          <button @click="handleSubmit" class="btn-confirm">{{ isEditing ? '保存修改' : '确认添加' }}</button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</template>
+
+<script setup>
+import { ref, onMounted } from 'vue'
+import { useProjectStore } from '@/stores/project'
+import { projectApi } from '@/api'
+import { useDialogStore } from '@/stores/dialog'
+
+const store = useProjectStore()
+const dialog = useDialogStore()
+
+// 数据源
+const characters = ref([])
+const globalArc = ref({})
+const chapterOutlines = ref([])
+
+const loading = ref(false)
+const currentTab = ref('characters') // 'characters' | 'global_arc' | 'chapter_outlines'
+
+// 表单逻辑
+const showModal = ref(false)
+const isEditing = ref(false)
+const form = ref({ name: '', role: '配角', archetype: '', desc: '', target: '', fear: '' })
+
+// 辅助样式
+const getRoleClass = (role) => {
+  if (role === '主角') return 'role-main'
+  if (role === '反派') return 'role-villain'
+  return 'role-sub'
+}
+
+const fetchDetails = async () => {
+  if (!store.projectId) return
+  loading.value = true
+  try {
+    const res = await projectApi.getDetails(store.projectId)
+    // 1. 角色
+    if (res.data.world_context && res.data.world_context.characters) {
+      characters.value = res.data.world_context.characters
+    }
+    // 2. 宏观大纲
+    if (res.data.global_arc) {
+      globalArc.value = res.data.global_arc
+    }
+    // 3. 分章细纲
+    if (res.data.chapter_outlines) {
+      chapterOutlines.value = res.data.chapter_outlines
+    }
+  } catch (e) {
+    console.error(e)
+  } finally {
+    loading.value = false
+  }
+}
+
+const openAddModal = () => {
+  isEditing.value = false
+  form.value = { name: '', role: '配角', archetype: '', desc: '', target: '', fear: '' }
+  showModal.value = true
+}
+
+const openEditModal = (char) => {
+  isEditing.value = true
+  form.value = {
+    name: char.name,
+    role: char.role || '配角',
+    archetype: char.archetype,
+    desc: char.current_status,
+    target: char.vector?.target || '',
+    fear: char.vector?.fear || ''
+  }
+  showModal.value = true
+}
+
+const handleSubmit = async () => {
+  if(!form.value.name) return
+
+  try {
+    if (isEditing.value) {
+      await projectApi.updateCharacter({
+        project_id: store.projectId,
+        character_name: form.value.name,
+        role: form.value.role,
+        archetype: form.value.archetype,
+        desc: form.value.desc,
+        target: form.value.target,
+        fear: form.value.fear
+      })
+      dialog.show("角色档案更新成功", "Success")
+    } else {
+      await projectApi.addCharacter({
+        project_id: store.projectId,
+        name: form.value.name,
+        role: form.value.role,
+        archetype: form.value.archetype,
+        desc: form.value.desc,
+        target: form.value.target,
+        fear: form.value.fear
+      })
+      dialog.show("新角色已注册", "Success")
+    }
+
+    showModal.value = false
+    fetchDetails()
+  } catch(e) {
+    dialog.show("操作失败: " + (e.response?.data?.detail || e.message), "Error")
+  }
+}
+
+onMounted(() => {
+  fetchDetails()
+})
+</script>
+
+<style scoped>
+/* 容器 */
+.wiki-container { padding: 10px 4px 40px 4px; height: 100%; overflow-y: auto; display: flex; flex-direction: column; }
+
+/* 顶部导航栏 - 🔥 核心修改：使用相对定位 */
+.wiki-header-row {
+  margin-bottom: 24px;
+  display: flex;
+  justify-content: space-between; /* 此时这行代码只负责标题和右侧按钮的分布 */
+  align-items: center;
+  border-bottom: 1px solid rgba(0,0,0,0.05);
+  padding-bottom: 12px;
+  position: relative; /* 关键：给 Tab 的绝对定位提供锚点 */
+  height: 50px; /* 固定高度，防止 Tab 浮动后塌陷 */
+}
+
+.section-title { font-size: 1.2rem; font-weight: 700; color: var(--text-main); margin: 0; z-index: 2; }
+
+/* 🔥 核心修改：Tab 绝对居中 */
+.wiki-tabs {
+  display: flex;
+  background: rgba(0,0,0,0.03);
+  padding: 4px;
+  border-radius: 10px;
+  gap: 4px;
+
+  position: absolute; /* 绝对定位 */
+  left: 50%;          /* 起点在 50% */
+  transform: translateX(-50%); /* 向左回退自身宽度的 50%，实现完美居中 */
+  z-index: 1;
+}
+
+.tab-item {
+  padding: 6px 16px;
+  border-radius: 8px;
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--text-sub);
+  cursor: pointer;
+  transition: all 0.2s;
+  white-space: nowrap;
+}
+.tab-item:hover { background: rgba(255,255,255,0.5); color: #000; }
+.tab-item.active { background: #fff; color: #000; font-weight: 600; box-shadow: 0 2px 6px rgba(0,0,0,0.05); }
+
+/* 右侧区域占位 */
+.header-right-area {
+  min-width: 100px;
+  display: flex;
+  justify-content: flex-end;
+  z-index: 2;
+}
+
+.btn-add { background: #000; color: #fff; border: none; padding: 8px 16px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 0.9rem; transition: transform 0.2s; }
+.btn-add:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(0,0,0,0.15); }
+
+/* 内容区域 */
+.tab-content { flex: 1; }
+.fade-in { animation: fadeIn 0.3s ease-out; }
+@keyframes fadeIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+
+/* === 角色卡片样式 (保持原有) === */
+.character-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 24px; }
+.char-card { padding: 24px; display: flex; flex-direction: column; gap: 16px; transition: transform 0.2s; cursor: pointer; }
+.char-card:hover { transform: translateY(-4px); border-color: #000; }
+.card-top { display: flex; gap: 16px; align-items: center; }
+.char-avatar-box { width: 48px; height: 48px; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 1.2rem; color: #fff; }
+.role-main { background: #E11D48; }
+.role-villain { background: #7C3AED; }
+.role-sub { background: #111; }
+.char-meta { flex: 1; }
+.name-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+.char-meta h3 { margin: 0; font-size: 1.1rem; color: var(--text-main); }
+.role-badge { font-size: 0.65rem; padding: 2px 6px; border-radius: 4px; color: #fff; font-weight: 600; }
+.tag { font-size: 0.75rem; background: rgba(0,0,0,0.05); padding: 2px 8px; border-radius: 4px; color: var(--text-sub); }
+.status-bar-wrapper { display: flex; flex-direction: column; gap: 4px; }
+.status-label { display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--text-sub); font-weight: 600; }
+.progress-bg { width: 100%; height: 6px; background: rgba(0,0,0,0.05); border-radius: 3px; overflow: hidden; }
+.progress-fill { height: 100%; border-radius: 3px; transition: width 0.5s ease; }
+.vector-box { background: rgba(0,0,0,0.03); padding: 10px; border-radius: 8px; font-size: 0.8rem; display: flex; flex-direction: column; gap: 4px; }
+.v-row { color: var(--text-sub); }
+.v-row strong { color: var(--text-main); margin-right: 4px; }
+.desc-area { display: flex; flex-direction: column; gap: 4px; }
+.desc-label { font-size: 0.7rem; font-weight: 700; color: var(--text-sub); text-transform: uppercase; }
+.desc { font-size: 0.9rem; color: var(--text-sub); line-height: 1.5; margin: 0; }
+
+/* === 宏观大纲样式 === */
+.arc-container { max-width: 800px; margin: 0 auto; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.arc-card { width: 100%; padding: 24px; border-left: 4px solid #000; position: relative; }
+.arc-card.hook { border-color: #10B981; }
+.arc-card.journey { border-color: #3B82F6; }
+.arc-card.climax { border-color: #EF4444; }
+.arc-card.resolution { border-color: #8B5CF6; }
+.arc-label { font-size: 0.8rem; font-weight: 800; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px; color: #666; }
+.arc-text { font-size: 1rem; line-height: 1.6; color: #333; white-space: pre-wrap; }
+.arc-connector { font-size: 1.2rem; color: #ccc; }
+
+/* === 分章细纲样式 === */
+.timeline-list { display: flex; flex-direction: column; gap: 16px; max-width: 800px; margin: 0 auto; }
+.outline-item { padding: 20px; transition: all 0.2s; }
+.outline-item:hover { box-shadow: 0 8px 24px rgba(0,0,0,0.06); transform: translateY(-2px); }
+.outline-header { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid #eee; padding-bottom: 12px; margin-bottom: 12px; }
+.chap-badge { font-size: 0.75rem; font-weight: 700; background: #000; color: #fff; padding: 4px 8px; border-radius: 6px; }
+.chap-title { font-size: 1.1rem; font-weight: 600; margin: 0; color: #111; }
+.outline-body { display: flex; flex-direction: column; gap: 10px; }
+.info-row { display: flex; gap: 10px; align-items: flex-start; }
+.info-row .icon { font-size: 1.1rem; }
+.visual-key { font-style: italic; color: #666; background: #F9FAFB; padding: 4px 8px; border-radius: 4px; font-size: 0.9rem; }
+.plot p { margin: 0; font-size: 0.95rem; line-height: 1.6; color: #374151; }
+
+/* 通用状态 */
+.state-box { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 60px; color: var(--text-sub); gap: 10px; }
+.spinner { width: 24px; height: 24px; border: 3px solid rgba(0,0,0,0.1); border-top-color: #000; border-radius: 50%; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.empty-text { font-size: 1.1rem; font-weight: 600; }
+.sub-text { font-size: 0.9rem; opacity: 0.7; }
+
+/* 弹窗 */
+.modal-mask { position: fixed; inset: 0; background: rgba(0,0,0,0.2); display: flex; align-items: center; justify-content: center; z-index: 100; backdrop-filter: blur(8px); }
+.modal-box { background: #fff; padding: 30px; border-radius: 24px; width: 400px; display: flex; flex-direction: column; gap: 16px; box-shadow: 0 20px 50px rgba(0,0,0,0.1); }
+.modal-input { padding: 12px; border: 1px solid #eee; border-radius: 12px; outline: none; background: #F9FAFB; }
+.modal-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 10px; }
+.btn-confirm { background: #000; color: #fff; padding: 10px 24px; border-radius: 12px; border: none; cursor: pointer; font-weight: 600; }
+.btn-cancel { background: #f5f5f5; color: #333; padding: 10px 24px; border-radius: 12px; border: none; cursor: pointer; font-weight: 600; }
+.split-row { display: flex; gap: 10px; }
+.half { flex: 1; }
+</style>
